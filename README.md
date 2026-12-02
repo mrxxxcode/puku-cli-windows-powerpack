@@ -344,18 +344,20 @@ puku-cli-windows-powerpack/
 
 The toolkit is designed to grow without breaking.
 
-**Shipped (v1.0.0)**
+**Shipped (v1.1.0)**
 
 - [x] `/mode` + `/pp` slash commands
 - [x] Click-to-focus chat composer
-- [x] Keybinding customization enabled
+- [x] Keybinding customization enabled — and **self-verifying** (a test proves
+      the feature flag reaches all five of its consumers)
 - [x] Windows PATH auto-fix
 - [x] 5 Windows-aware hooks
 - [x] 5 skills, 3 agents, 3 permission packs
-- [x] 128 passing tests
+- [x] 128 passing tests across 10 suites
 - [x] Audit log, doctor, status, restore
+- [x] A repo-hygiene test that fails if any file hardcodes a local path
 
-**Next (v1.1)**
+**Next (v1.2)**
 
 - [ ] Auto-update: a scheduled task that re-applies patches after
       `npm install -g @puku/puku-cli@latest`

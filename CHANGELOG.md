@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [1.1.0] — 2026-12-02
+
+The keybinding feature is now **self-verifying**, and the published docs no
+longer leak local paths.
+
 ### Added
 
 #### Keybinding verification suite
@@ -178,5 +185,6 @@ The first public release.
     sandbox home, LF-only hooks, a blocked destructive command, an idempotent
     `init`, and all three shim forms present
 
-[Unreleased]: https://github.com/mrxxxcode/puku-cli-windows-powerpack/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/mrxxxcode/puku-cli-windows-powerpack/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/mrxxxcode/puku-cli-windows-powerpack/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mrxxxcode/puku-cli-windows-powerpack/releases/tag/v1.0.0
