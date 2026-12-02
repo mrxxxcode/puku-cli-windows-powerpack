@@ -13,6 +13,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 
 SUITES=(
   "test-patcher.mjs"
+  "test-keybindings.mjs"
   "test-settings.mjs"
   "test-hooks.mjs"
   "test-fix-path.mjs"

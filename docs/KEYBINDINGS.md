@@ -147,6 +147,36 @@ that it has already been applied:
 function eP(){return on("puku_keybinding_customization_release",!0)}/*puku_powerpack_keybinding_flag_v1*/
 ```
 
+### The toolkit-owned constant
+
+The same patch also declares a name **this toolkit owns**:
+
+```js
+var puku_powerpack_keybinding_enabled = true;
+```
+
+`eP` is a minified implementation detail. If upstream renames it, the
+`/pp doctor` and `/pp keybindings` reports would silently say "disabled" even
+though the feature is on. The reports therefore read
+`puku_powerpack_keybinding_enabled` first and fall back to `eP` — so they
+keep working for as long as the patch marker does.
+
+### What the flag actually gates
+
+Five things consult the flag. Flipping it turns on all of them at once:
+
+| Consumer | What it gates |
+|---|---|
+| `f3i()` | the async loader for `~/.puku-cli/keybindings.json` |
+| `hWe()` | the sync cached variant |
+| `Gxr()` | the chokidar hot-reload watcher |
+| `/keybindings` | the slash command (`isEnabled: () => eP()`) |
+| footer hint | the "/keybindings to customize" prompt |
+
+`tests/test-keybindings.mjs` asserts each of these against the real bundle,
+so a silent upstream change to any one of them is caught by the test suite
+rather than discovered by the user.
+
 ---
 
 ## Hot reload

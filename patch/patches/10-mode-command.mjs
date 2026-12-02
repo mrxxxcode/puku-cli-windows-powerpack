@@ -125,6 +125,21 @@ var puku_powerpack_cmd_v1 = (function () {
     ].join("\\n");
   }
 
+  // Prefer the toolkit-owned constant that the keybinding-flag patch sets.
+  // Fall back to the upstream eP symbol, whose name is a minified
+  // implementation detail and could be renamed by any upstream release —
+  // relying on it alone would make the report silently say "disabled" even
+  // though the feature is on.
+  function keybindingEnabled() {
+    try {
+      if (typeof puku_powerpack_keybinding_enabled !== "undefined") {
+        return !!puku_powerpack_keybinding_enabled;
+      }
+    } catch (e) {}
+    try { return typeof eP === "function" && !!eP(); } catch (e) {}
+    return false;
+  }
+
   function doctorReport(ctx, api) {
     var lines = ["**puku-powerpack doctor**", ""];
     try {
@@ -135,7 +150,7 @@ var puku_powerpack_cmd_v1 = (function () {
     }
     lines.push("- mouse tracking: " + (process.env.PUKU_CLI_DISABLE_MOUSE ? "disabled" : "enabled"));
     lines.push("- mouse clicks: " + (process.env.PUKU_CLI_DISABLE_MOUSE_CLICKS ? "disabled" : "enabled"));
-    lines.push("- keybinding customization: " + (typeof eP === "function" && eP() ? "enabled" : "disabled (patch not applied)"));
+    lines.push("- keybinding customization: " + (keybindingEnabled() ? "enabled" : "disabled (patch not applied)"));
     lines.push("- sandbox: " + (process.env.PUKU_SANDBOX_ENABLED ? "env-enabled" : "default"));
     lines.push("");
     lines.push("Run \`puku-powerpack doctor\` in a shell for the full report.");
@@ -144,7 +159,7 @@ var puku_powerpack_cmd_v1 = (function () {
 
   function keybindingsReport() {
     var enabled = false;
-    try { enabled = typeof eP === "function" && eP(); } catch (e) {}
+    try { enabled = keybindingEnabled(); } catch (e) {}
     var lines = ["**Keybinding customization**", ""];
     lines.push("- status: " + (enabled ? "**enabled**" : "**disabled** — the patch was not applied or the CLI changed"));
     lines.push("- file: \`~/.puku-cli/keybindings.json\`");

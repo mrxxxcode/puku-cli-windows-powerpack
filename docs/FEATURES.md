@@ -116,7 +116,7 @@ Rule syntax: `Tool` or `Tool(pattern)`.
 ```json
 {
   "permissions": {
-    "additionalDirectories": ["C:/Users/RIA/Documents"]
+    "additionalDirectories": ["C:/Users/YOUR_NAME/Documents"]
   }
 }
 ```

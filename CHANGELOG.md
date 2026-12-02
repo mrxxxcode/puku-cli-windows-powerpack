@@ -9,7 +9,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+#### Keybinding verification suite
+- `tests/test-keybindings.mjs` — 13 tests that prove the feature-flag patch
+  actually reaches every consumer of the flag, rather than only proving that
+  the flag's default was flipped:
+  - the async loader (`f3i`) and the sync cached loader (`hWe`) both consult
+    the flag
+  - the chokidar hot-reload watcher (`Gxr`) is flag-aware and attaches a
+    file watcher
+  - the `/keybindings` slash command is gated on the flag
+  - the flag defaults to **false** in a pristine bundle, so the gate is real
+  - the user's `~/.puku-cli/keybindings.json` is well-formed, uses no
+    reserved keys, and the shipped template is valid
+
+#### Toolkit-owned keybinding constant
+- The keybinding-flag patch now also declares
+  `var puku_powerpack_keybinding_enabled = true` in the bundle.
+- The `/pp doctor` and `/pp keybindings` reports read that constant first and
+  fall back to the upstream minified symbol `eP`.
+- **Why:** `eP` is an implementation detail of the current bundle. If upstream
+  renames it, the report would silently say "disabled" even though the feature
+  is on. A toolkit-owned name stays valid for as long as the patch marker does.
+
+### Fixed
+
+- **An unescaped backtick inside a patch's template literal terminated the
+  string early**, producing a syntax error in the generated source. The
+  patcher's `node --check` gate caught it (correctly refusing to write), but
+  the failure surfaced as `Unexpected identifier 'eP'` with no indication of
+  which line was at fault. The regression test now checks every patch file
+  with `node --check` and names the offender.
+
+### Changed
+
+- The patcher test suite is now async-aware: `t()` awaits the test body
+  before recording a result. Previously an async test body would have been
+  counted as a pass before it could reject.
+- Test count: 111 → 128, across 10 suites.
+
+### Fixed
+
+- **Hardcoded author paths leaked into the published repo.** Docs and the
+  README contained literal Windows home-directory paths. The test suite now
+  scans every text file in the repo and fails if any of them hardcodes a
+  home directory — placeholders must be generic (`YOUR_NAME`).
+
 
 ---
 

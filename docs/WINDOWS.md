@@ -94,13 +94,13 @@ MSYS2/Git Bash converts a leading `/` into a Windows path. This breaks
 **Symptoms**
 
 ```
-puku-cli: unknown option: --output C:/Users/RIA/file
+puku-cli: unknown option: --output C:/Users/YOUR_NAME/file
 ```
 
 or
 
 ```
-/usr/bin/bash: C:/Users/RIA/: No such file or directory
+/usr/bin/bash: C:/Users/YOUR_NAME/: No such file or directory
 ```
 
 **The fix**
@@ -112,7 +112,7 @@ export MSYS_NO_PATHCONV=1
 Or per-command:
 
 ```bash
-MSYS_NO_PATHCONV=1 puku-cli --output /c/Users/RIA/file
+MSYS_NO_PATHCONV=1 puku-cli --output /c/Users/YOUR_NAME/file
 ```
 
 ---
@@ -151,7 +151,7 @@ With `core.autocrlf=true` (the Git-for-Windows default), a shell script
 checked out on Windows gets **CRLF line endings**, and bash then fails with:
 
 ```
-/c/Users/RIA/.puku-cli/hooks/pre-bash-guard.sh: line 3: $'...\r': command not found
+/c/Users/YOUR_NAME/.puku-cli/hooks/pre-bash-guard.sh: line 3: $'...\r': command not found
 ```
 
 **The fix**

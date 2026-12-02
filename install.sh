@@ -36,7 +36,9 @@ while [ $# -gt 0 ]; do
     --no-patch) DO_PATCH=0; shift ;;
     --no-config) DO_CONFIG=0; shift ;;
     -h|--help)
-      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+      # Print the header comment block only — up to the first non-comment line
+      # after the shebang.
+      awk 'NR==1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       exit 0 ;;
     *) bad "unknown option: $1"; exit 1 ;;
   esac

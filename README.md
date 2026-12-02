@@ -9,7 +9,7 @@ Auto-fixed PATH · Permission packs · Skills · Agents · Keybindings
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-blue.svg)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-111%20passing-brightgreen.svg)](tests/run-all.sh)
+[![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen.svg)](tests/run-all.sh)
 [![Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/WINDOWS.md)
 
 </div>
@@ -118,8 +118,8 @@ puku-powerpack fix-path
 
 ```
 puku-powerpack fix-path
-  on PATH   C:\Users\RIA\AppData\Roaming\npm
-  on PATH   C:\Users\RIA\bin
+  on PATH   C:\Users\YOUR_NAME\AppData\Roaming\npm
+  on PATH   C:\Users\YOUR_NAME\bin
   ✓ every required directory is already on your PATH
 ```
 
@@ -286,14 +286,15 @@ bash tests/run-all.sh
   puku-powerpack test suite
   root: /path/to/puku-cli-windows-powerpack
 
-  --- test-patcher.mjs         18 passed, 0 failed
+  --- test-patcher.mjs         22 passed, 0 failed
+  --- test-keybindings.mjs     13 passed, 0 failed
   --- test-settings.mjs        23 passed, 0 failed
   --- test-hooks.mjs           28 passed, 0 failed
   --- test-fix-path.mjs        18 passed, 0 failed
   --- test-fresh-install.sh    20 passed, 0 failed
   --- smoke (bin)               4 passed
 
-  all 9 suites passed
+  all 10 suites passed
 ```
 
 The patcher tests never touch your live bundle — they work on copies and
@@ -329,7 +330,7 @@ puku-cli-windows-powerpack/
 │   ├── keybindings.json
 │   ├── hooks/  skills/  agents/  packs/
 ├── doctor/check.mjs             diagnostics
-├── tests/                       111 tests
+├── tests/                       128 tests
 └── docs/
     ├── FEATURES.md              every feature, copy-paste ready
     ├── WINDOWS.md               the Windows pitfall compendium
@@ -351,7 +352,7 @@ The toolkit is designed to grow without breaking.
 - [x] Windows PATH auto-fix
 - [x] 5 Windows-aware hooks
 - [x] 5 skills, 3 agents, 3 permission packs
-- [x] 111 passing tests
+- [x] 128 passing tests
 - [x] Audit log, doctor, status, restore
 
 **Next (v1.1)**

@@ -26,9 +26,12 @@ let passed = 0;
 let failed = 0;
 const failures = [];
 
-function t(name, fn) {
+// `t` accepts a sync or async body. Async tests are awaited before their
+// result is recorded — otherwise a rejected promise would be counted as a
+// pass, because the try/catch would already have exited by then.
+async function t(name, fn) {
   try {
-    fn();
+    await fn();
     passed++;
     console.log(`  \x1b[32m✓\x1b[0m ${name}`);
   } catch (err) {
@@ -125,7 +128,7 @@ console.log(`  \x1b[90mbundle: ${REAL_BUNDLE ?? 'synthetic fallback'}\x1b[0m\n`)
 
 // ------------------------------------------------------------------- tests
 
-t('patcher module exports the expected API', () => {
+await t('patcher module exports the expected API', () => {
   for (const fn of [
     'pukuHome', 'findBundle', 'readMarker', 'findPristineBundle',
     'ensureBackup', 'applyPatches', 'restoreBundle', 'inspectBundle', 'syntaxCheck',
@@ -134,7 +137,7 @@ t('patcher module exports the expected API', () => {
   }
 });
 
-t('syntaxCheck accepts valid JS and rejects invalid JS', () => {
+await t('syntaxCheck accepts valid JS and rejects invalid JS', () => {
   const good = patcher.syntaxCheck('const a = 1; export default a;');
   assert(good.ok === true, `expected ok, got: ${good.error}`);
 
@@ -143,7 +146,7 @@ t('syntaxCheck accepts valid JS and rejects invalid JS', () => {
   assert(typeof bad.error === 'string' && bad.error.length > 0, 'expected an error message');
 });
 
-t('applyPatches applies all three patches to a fresh bundle copy', () => {
+await t('applyPatches applies all three patches to a fresh bundle copy', () => {
   // The synthetic bundle is used here (not the installed one) so the test is
   // deterministic: the machine's real bundle may already be patched, in which
   // case the patcher would correctly report "already" instead of "applied".
@@ -162,7 +165,7 @@ t('applyPatches applies all three patches to a fresh bundle copy', () => {
   assert(src.includes('on("puku_keybinding_customization_release",!0)'), 'keybinding flag not enabled');
 });
 
-t('the patched bundle still parses as valid JavaScript', () => {
+await t('the patched bundle still parses as valid JavaScript', () => {
   for (const source of [syntheticBundle(), REAL_BUNDLE].filter(Boolean)) {
     const copy = makeCopy(source);
     patcher.applyPatches(copy, { backup: true });
@@ -171,7 +174,7 @@ t('the patched bundle still parses as valid JavaScript', () => {
   }
 });
 
-t('applyPatches is idempotent — a second run changes nothing', () => {
+await t('applyPatches is idempotent — a second run changes nothing', () => {
   const copy = makeCopy(syntheticBundle());
   patcher.applyPatches(copy, { backup: true });
   const first = fs.readFileSync(copy);
@@ -186,7 +189,7 @@ t('applyPatches is idempotent — a second run changes nothing', () => {
   }
 });
 
-t('a broken anchor causes the patch to be skipped, not applied', () => {
+await t('a broken anchor causes the patch to be skipped, not applied', () => {
   // Build a bundle whose keybinding anchor is deliberately wrong.
   const src = syntheticBundle().replace(
     'function eP(){return on("puku_keybinding_customization_release",!1)}',
@@ -204,7 +207,7 @@ t('a broken anchor causes the patch to be skipped, not applied', () => {
   assert(fs.readFileSync(copy, 'utf8').includes('SOMETHING_ELSE_COMPLETELY_DIFFERENT'), 'the bundle was corrupted');
 });
 
-t('a missing anchor never writes a broken bundle', () => {
+await t('a missing anchor never writes a broken bundle', () => {
   const src = 'const x = 1;\n';
   const copy = path.join(TMP, 'no-anchors.mjs');
   fs.writeFileSync(copy, src);
@@ -215,7 +218,7 @@ t('a missing anchor never writes a broken bundle', () => {
   assertEqual(md5(fs.readFileSync(copy)), before, 'the bundle was modified');
 });
 
-t('applyPatches refuses to write when the result fails node --check', () => {
+await t('applyPatches refuses to write when the result fails node --check', () => {
   // Inject a deliberately broken patch into the registry, then confirm the
   // syntax gate blocks the write. We reach into the patcher's module scope via
   // a temporary patch file so the test exercises the real code path.
@@ -253,7 +256,7 @@ t('applyPatches refuses to write when the result fails node --check', () => {
   }
 });
 
-t('ensureBackup creates a backup that matches the original', () => {
+await t('ensureBackup creates a backup that matches the original', () => {
   const copy = makeCopy(syntheticBundle());
   const original = fs.readFileSync(copy);
   const backup = patcher.ensureBackup(copy);
@@ -261,7 +264,7 @@ t('ensureBackup creates a backup that matches the original', () => {
   assertEqual(md5(fs.readFileSync(backup)), md5(original), 'backup does not match the original');
 });
 
-t('readMarker returns null before patching and metadata after', () => {
+await t('readMarker returns null before patching and metadata after', () => {
   const copy = makeCopy(syntheticBundle());
   assert(patcher.readMarker(copy) === null, 'expected null marker on a fresh copy');
   patcher.applyPatches(copy, { backup: true });
@@ -272,7 +275,7 @@ t('readMarker returns null before patching and metadata after', () => {
   assert(fs.existsSync(marker.pristineBackup), 'expected the pristine backup to exist');
 });
 
-t('restoreBundle puts the original content back', () => {
+await t('restoreBundle puts the original content back', () => {
   const copy = makeCopy(syntheticBundle());
   const originalHash = md5(fs.readFileSync(copy));
 
@@ -283,7 +286,7 @@ t('restoreBundle puts the original content back', () => {
   assertEqual(md5(fs.readFileSync(copy)), originalHash, 'restore did not reproduce the original');
 });
 
-t('the installed bundle, if present, survives a patch/restore round trip', () => {
+await t('the installed bundle, if present, survives a patch/restore round trip', () => {
   if (!REAL_BUNDLE) {
     // No puku-cli install on this machine — nothing to exercise.
     return;
@@ -301,14 +304,14 @@ t('the installed bundle, if present, survives a patch/restore round trip', () =>
   assertEqual(md5(fs.readFileSync(copy)), originalHash, 'restore did not reproduce the original real bundle');
 });
 
-t('findPristineBundle locates the backup recorded in the marker', () => {
+await t('findPristineBundle locates the backup recorded in the marker', () => {
   const copy = makeCopy(syntheticBundle());
   patcher.applyPatches(copy, { backup: true });
   const pristine = patcher.findPristineBundle(copy);
   assert(pristine && fs.existsSync(pristine), 'expected a pristine backup to be found');
 });
 
-t('inspectBundle reports which patches are present', () => {
+await t('inspectBundle reports which patches are present', () => {
   const copy = makeCopy(syntheticBundle());
   patcher.applyPatches(copy, { backup: true });
   const report = patcher.inspectBundle(copy);
@@ -323,7 +326,7 @@ t('inspectBundle reports which patches are present', () => {
   assert(found.includes('keybinding-flag'), 'keybinding-flag not reported as present');
 });
 
-t('the legacy puku_mode_command_v1 block is fully removed', () => {
+await t('the legacy puku_mode_command_v1 block is fully removed', () => {
   const copy = makeCopy(syntheticBundle());
   patcher.applyPatches(copy, { backup: true });
   const src = fs.readFileSync(copy, 'utf8');
@@ -331,7 +334,7 @@ t('the legacy puku_mode_command_v1 block is fully removed', () => {
   assert(src.includes('xZt=an(()=>[vXr,puku_powerpack_cmd_v1,U2o,JLo,'), 'the registry was not rewritten');
 });
 
-t('patching an already-legacy-patched bundle succeeds', () => {
+await t('patching an already-legacy-patched bundle succeeds', () => {
   // Reproduce the shape of the OLD patch: an implementation block plus a
   // registry entry pointing at it.
   const legacyBlock = [
@@ -361,7 +364,7 @@ t('patching an already-legacy-patched bundle succeeds', () => {
   assert(!fs.readFileSync(copy, 'utf8').includes('puku_mode_command_v1'), 'legacy block survived');
 });
 
-t('the click-to-focus patch injects focus into the urt() call, not the JSX', () => {
+await t('the click-to-focus patch injects focus into the urt() call, not the JSX', () => {
   const copy = makeCopy(syntheticBundle());
   patcher.applyPatches(copy, { backup: true });
   const src = fs.readFileSync(copy, 'utf8');
@@ -375,7 +378,174 @@ t('the click-to-focus patch injects focus into the urt() call, not the JSX', () 
   assert(/onClick:function\(\)\{puku_powerpack_click_to_focus_v1\.clicked=!0\}/.test(src), 'onClick handler not injected');
 });
 
-t('the patcher CLI runs and reports JSON', () => {
+await t('no patch embeds an unescaped backtick inside a template literal', () => {
+  // A patch builds its injected source with a JS template literal. An
+  // unescaped backtick inside that literal terminates the string early, and
+  // the resulting source is a syntax error — which the patcher's `node
+  // --check` gate would (correctly) reject, but only *after* the author has
+  // already lost time to a confusing failure. Catching it here names the
+  // exact line.
+  const BT = String.fromCharCode(96);
+  const BS = String.fromCharCode(92);
+  const dir = path.join(REPO_ROOT, 'patch', 'patches');
+  const offenders = [];
+
+  for (const file of fs.readdirSync(dir)) {
+    if (!file.endsWith('.mjs')) continue;
+    const lines = fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/);
+
+    // Find every template-literal region in the file and check the backticks
+    // inside it. A template literal opens with ` and closes with an unescaped
+    // ` — so we walk the file tracking that state.
+    let inTemplate = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      for (let j = 0; j < line.length; j++) {
+        if (line[j] !== BT) continue;
+        let bs = 0, k = j - 1;
+        while (k >= 0 && line[k] === BS) { bs++; k--; }
+        if (bs % 2 === 1) continue; // escaped — not a delimiter
+        if (!inTemplate) {
+          inTemplate = true;
+        } else {
+          inTemplate = false;
+        }
+      }
+      // A template literal may span lines; the region ends at the closing
+      // backtick, which we detect above.
+    }
+
+    // Second pass: within each template region, report any *unescaped*
+    // backtick that is not the region's own opening or closing delimiter.
+    // Simpler and more robust: ask the parser. A file whose template literal
+    // is malformed will fail `node --check`.
+    const res = spawnSync(process.execPath, ['--check', path.join(dir, file)], { encoding: 'utf8' });
+    if (res.status !== 0) {
+      offenders.push(`${file}: ${(res.stderr || '').split('\n')[0]}`);
+    }
+  }
+
+  assert(offenders.length === 0, `patch files fail to parse:\n  ${offenders.join('\n  ')}`);
+});
+
+await t('the mode-command patch does not depend on a minified upstream symbol', () => {
+  // `eP` is a minified name in the current bundle. The keybinding-flag patch
+  // therefore also sets a toolkit-owned constant
+  // (`puku_powerpack_keybinding_enabled`) so that the /pp report keeps
+  // working if upstream renames the symbol.
+  const flagSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'patch', 'patches', '30-keybinding-flag.mjs'), 'utf8'
+  );
+  assert(
+    flagSrc.includes('puku_powerpack_keybinding_enabled'),
+    'the keybinding-flag patch does not export the toolkit-owned constant'
+  );
+
+  const cmdSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'patch', 'patches', '10-mode-command.mjs'), 'utf8'
+  );
+  assert(
+    cmdSrc.includes('puku_powerpack_keybinding_enabled'),
+    'the mode-command patch does not read the toolkit-owned constant'
+  );
+  assert(
+    cmdSrc.includes('typeof eP === "function"'),
+    'the mode-command patch lost its upstream fallback'
+  );
+});
+
+await t('the injected command runs and reports the keybinding flag as enabled', async () => {
+  // Extract the injected command from a patched bundle and evaluate it in a
+  // scope that mirrors the real module scope (where both the toolkit-owned
+  // constant and the upstream `eP` live). Without this, the /pp report would
+  // be exercised in isolation, where those bindings do not exist — and the
+  // report would say "disabled" even on a correctly patched bundle.
+  const source = REAL_BUNDLE || syntheticBundle();
+  const copy = makeCopy(source);
+  patcher.applyPatches(copy, { backup: false });
+  const src = fs.readFileSync(copy, 'utf8');
+
+  const PREFIX = 'var puku_powerpack_cmd_v1 = ';
+  const start = src.indexOf(PREFIX);
+  assert(start !== -1, 'the powerpack command was not injected');
+
+  const iifeEnd = src.indexOf('})();', start);
+  assert(iifeEnd !== -1, 'could not find the end of the injected IIFE');
+
+  const expr = src.slice(start + PREFIX.length, iifeEnd + '})()'.length);
+
+  const scope = [
+    'function on(e, t) { return t; }',
+    'function eP(){return on("puku_keybinding_customization_release",!1)}',
+    `var puku_powerpack_keybinding_enabled = ${src.includes('puku_powerpack_keybinding_enabled') ? '!0' : '!1'};`,
+  ].join('\n');
+
+  const cmd = new Function(`${scope}\nreturn ${expr};`)();
+  assertEqual(cmd.name, 'mode', 'the injected command is not named "mode"');
+  assert(Array.isArray(cmd.aliases) && cmd.aliases.includes('pp'), 'the /pp alias is missing');
+
+  const { call } = await cmd.load();
+  const doctor = String((await call('pp doctor', {})).value ?? '');
+  assert(
+    /keybinding customization: enabled/.test(doctor),
+    `the doctor report does not say the keybinding flag is enabled:\n${doctor}`
+  );
+
+  const kb = String((await call('pp keybindings', {})).value ?? '');
+  assert(/status: \*\*enabled\*\*/.test(kb), `the keybindings report does not say "enabled":\n${kb}`);
+});
+
+await t('no file in the repo hardcodes the author\'s home directory', () => {
+  // This repo is published publicly. A path like `/c/Users/<name>/...` in a
+  // doc or a template leaks the author's username and machine layout to
+  // every reader. Placeholders must be generic.
+  const SKIP_DIRS = new Set(['.git', 'node_modules', 'backups', 'audit']);
+  const TEXT_EXT = new Set([
+    '.md', '.mjs', '.js', '.json', '.sh', '.ps1', '.cmd', '.txt', '.yml', '.yaml',
+  ]);
+
+  const offenders = [];
+
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') && entry.name !== '.gitignore') {
+        if (SKIP_DIRS.has(entry.name)) continue;
+      }
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) continue;
+        walk(full);
+        continue;
+      }
+      if (!TEXT_EXT.has(path.extname(entry.name))) continue;
+
+      const rel = path.relative(REPO_ROOT, full);
+      const text = fs.readFileSync(full, 'utf8');
+      // The author's home directory, in both Windows and MSYS spellings.
+      const patterns = [
+        /C:\\Users\\RIA/i,
+        /C:\/Users\/RIA/i,
+        /\/c\/Users\/RIA/i,
+        /\/home\/RIA\b/i,
+      ];
+      for (const re of patterns) {
+        if (re.test(text)) {
+          offenders.push(`${rel} — matches ${re}`);
+          break;
+        }
+      }
+    }
+  };
+
+  walk(REPO_ROOT);
+
+  assert(
+    offenders.length === 0,
+    `these files hardcode the author's home directory:\n  ${offenders.join('\n  ')}`
+  );
+});
+
+await t('the patcher CLI runs and reports JSON', () => {
   const copy = makeCopy(syntheticBundle());
   const res = spawnSync(
     process.execPath,

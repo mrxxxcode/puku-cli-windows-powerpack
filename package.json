@@ -43,6 +43,7 @@
   "scripts": {
     "test": "bash tests/run-all.sh",
     "test:patcher": "node tests/test-patcher.mjs",
+    "test:keybindings": "node tests/test-keybindings.mjs",
     "test:settings": "node tests/test-settings.mjs",
     "test:hooks": "node tests/test-hooks.mjs",
     "test:fix-path": "node tests/test-fix-path.mjs",

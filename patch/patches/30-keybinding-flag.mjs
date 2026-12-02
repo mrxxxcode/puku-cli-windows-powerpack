@@ -52,10 +52,17 @@ const ANCHOR =
 // The replacement embeds the marker so the patcher can recognise an
 // already-patched bundle on a later run (idempotency). The marker lives in a
 // string literal so it costs nothing at runtime.
+//
+// It also exports a stable, human-readable flag that the `/pp keybindings`
+// report can read. The minified symbol name (`eP`) is an implementation
+// detail of the current bundle and could be renamed by any upstream
+// release — relying on it would make the report silently say "disabled"
+// even though the feature is on. `puku_powerpack_keybinding_enabled` is a
+// name this toolkit owns, so it stays valid for as long as the marker does.
 const REPLACEMENT =
   'function eP(){return on("puku_keybinding_customization_release",!0)}/*' +
   MARKER +
-  '*/';
+  '*/;var puku_powerpack_keybinding_enabled=!0;';
 
 export default {
   name: NAME,
