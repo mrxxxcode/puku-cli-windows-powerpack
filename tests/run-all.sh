@@ -41,6 +41,21 @@ for suite in "${SUITES[@]}"; do
   echo ""
 done
 
+# The fresh-install suite is a shell script, not a node script, because it
+# exercises the installer end to end in a throwaway sandbox.
+if [ -f "$HERE/test-fresh-install.sh" ]; then
+  echo "  --- test-fresh-install.sh"
+  if bash "$HERE/test-fresh-install.sh"; then
+    PASSED=$((PASSED + 1))
+  else
+    FAILED=$((FAILED + 1))
+  fi
+  echo ""
+else
+  echo "  MISSING  test-fresh-install.sh"
+  FAILED=$((FAILED + 1))
+fi
+
 # ---------------------------------------------------------------- smoke test
 echo "  --- smoke (bin)"
 if [ -f "$ROOT/bin/puku-powerpack.mjs" ]; then

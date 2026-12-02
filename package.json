@@ -41,10 +41,13 @@
     "install.ps1"
   ],
   "scripts": {
-    "test": "node tests/run-all.mjs",
+    "test": "bash tests/run-all.sh",
     "test:patcher": "node tests/test-patcher.mjs",
     "test:settings": "node tests/test-settings.mjs",
-    "test:hooks": "node tests/test-hooks.mjs"
+    "test:hooks": "node tests/test-hooks.mjs",
+    "test:fix-path": "node tests/test-fix-path.mjs",
+    "doctor": "node doctor/check.mjs",
+    "status": "node bin/puku-powerpack.mjs status"
   },
   "engines": {
     "node": ">=20"

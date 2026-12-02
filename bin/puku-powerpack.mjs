@@ -414,7 +414,7 @@ async function cmdInit(args) {
   }
 
   // Bin shims
-  const binDest = path.join(os.homedir(), 'bin');
+  const binDest = process.env.PUKU_POWERPACK_BIN || path.join(os.homedir(), 'bin');
   fs.mkdirSync(binDest, { recursive: true });
 
   // Record where the toolkit lives, so the shims in ~/bin can find
