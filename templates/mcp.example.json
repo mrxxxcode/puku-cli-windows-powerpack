@@ -1,0 +1,64 @@
+{
+  "$comment": [
+    "Example MCP server configuration for puku-cli.",
+    "",
+    "Install:  puku-powerpack init --mcp   (copies to ~/.puku-cli/mcp.example.json)",
+    "Or manually: merge the `mcpServers` block below into",
+    "  ~/.puku-cli/puku-cli.json      (user scope)",
+    "  <project>/.mcp.json            (project scope, checked into git)",
+    "",
+    "Everything here is DISABLED by default. To enable a server, copy its",
+    "entry into the `mcpServers` object of your real config and fill in the",
+    "environment variables. Never commit real tokens — reference them via",
+    "an `env` block or a wrapper script.",
+    "",
+    "Verify what is configured:  puku-cli /mcp"
+  ],
+
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOUR_NAME\\projects"],
+      "disabled": true,
+      "$comment": "Scoped to one directory. Windows paths must be JSON-escaped (double backslash). Replace with your own projects folder."
+    },
+
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      },
+      "disabled": true,
+      "$comment": "Set GITHUB_TOKEN in your environment. A fine-grained PAT with repo read scope is enough for most use."
+    },
+
+    "git": {
+      "command": "uvx",
+      "args": ["mcp-server-git", "--repository", "C:\\Users\\YOUR_NAME\\projects\\YOUR_REPO"],
+      "disabled": true,
+      "$comment": "Requires uv (https://docs.astral.sh/uv/). On Windows, pass the repo path as an absolute Windows path."
+    },
+
+    "sqlite": {
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db-path", "C:\\Users\\YOUR_NAME\\data\\app.db"],
+      "disabled": true,
+      "$comment": "Read access to a SQLite file. Give it a copy of anything you care about."
+    },
+
+    "memory": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "disabled": true,
+      "$comment": "Persistent knowledge graph, stored under ~/.puku-cli/memory by default."
+    },
+
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "disabled": true,
+      "$comment": "Fetches a URL and converts it to markdown for the model to read."
+    }
+  }
+}

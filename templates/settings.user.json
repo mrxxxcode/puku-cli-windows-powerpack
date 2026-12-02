@@ -1,0 +1,154 @@
+{
+  "$comment": [
+    "puku-cli-windows-powerpack — user settings template.",
+    "This file is a TEMPLATE. The installer merges the `permissions` and `hooks`",
+    "blocks into your existing ~/.puku-cli/settings.json rather than replacing it.",
+    "Your existing values are preserved.",
+    "",
+    "Docs: https://puku.sh/docs/puku-cli/permissions"
+  ],
+
+  "permissions": {
+    "defaultMode": "dontAsk",
+
+    "$comment_allow": "Auto-approve safe, read-only operations so you are not prompted for them.",
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "LS",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git branch:*)",
+      "Bash(git show:*)",
+      "Bash(git ls-files:*)",
+      "Bash(npm test:*)",
+      "Bash(npm run:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(pwd:*)",
+      "Bash(which:*)",
+      "Bash(node --version:*)",
+      "Bash(node -v:*)"
+    ],
+
+    "$comment_deny": "Hard blocks. `deny` always wins over `allow` and over the default mode.",
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Bash(git push --force:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(format:*)",
+      "Bash(diskpart:*)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/id_rsa*)",
+      "Read(./**/*.pem)"
+    ],
+
+    "$comment_ask": "Always confirm these, even in dontAsk/autopilot mode.",
+    "ask": [
+      "Bash(npm publish:*)",
+      "Bash(git push:*)",
+      "Bash(git commit:*)",
+      "Bash(pip install:*)",
+      "Bash(winget install:*)"
+    ],
+
+    "$comment_modes": "Uncomment to hide the risky modes from the Shift+Tab cycle and the /mode command.",
+    "disableBypassPermissionsMode": "disable",
+    "disableAutoMode": "disable"
+  },
+
+  "$comment_shell": [
+    "defaultShell controls the shell used for `!` prefixed input-box commands.",
+    "puku-cli defaults this to 'bash' on EVERY platform, including Windows -",
+    "which is a common source of 'command not found' confusion.",
+    "Set it to 'powershell' if you want native PowerShell semantics."
+  ],
+  "defaultShell": "bash",
+
+  "$comment_attribution": [
+    "Prefer `attribution` over the deprecated `includeCoAuthoredBy`.",
+    "Both fields are STRINGS (attribution trailer text), not booleans.",
+    "An empty string hides the attribution entirely.",
+    "WARNING: a type error in ANY settings key makes puku-cli reject the whole",
+    "settings file — which silently disables hooks, skills and permissions.",
+    "Keep the shape exactly as shown."
+  ],
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+
+  "$comment_hooks": [
+    "Hook scripts live in ~/.puku-cli/hooks/.",
+    "The installer rewrites the absolute paths in these entries to match your",
+    "home directory, so the template can ship with a placeholder path.",
+    "",
+    "Behaviour switches (environment variables):",
+    "  PUKU_POWERPACK_GUARD=off|warn   destructive-command guard (default: on = block)",
+    "  PUKU_POWERPACK_FILEGUARD=off|warn|block   sensitive-file guard (default: warn)",
+    "  PUKU_POWERPACK_AUDIT=off       tool-call audit log",
+    "  PUKU_POWERPACK_TIPS=off        session tips"
+  ],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.puku-cli/hooks/session-start.sh",
+            "shell": "bash"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.puku-cli/hooks/pre-bash-guard.sh",
+            "shell": "bash"
+          }
+        ]
+      },
+      {
+        "matcher": "FileEdit|FileWrite",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.puku-cli/hooks/pre-file-guard.sh",
+            "shell": "bash"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.puku-cli/hooks/audit-log.sh",
+            "shell": "bash"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.puku-cli/hooks/stop-tips.sh",
+            "shell": "bash"
+          }
+        ]
+      }
+    ]
+  }
+}

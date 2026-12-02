@@ -1,0 +1,52 @@
+{
+  "name": "puku-cli-windows-powerpack",
+  "version": "1.0.0",
+  "description": "Powerful, upgrade-safe customization toolkit for puku-cli on Windows — /mode patching, mouse-click chat composer, Windows-aware hooks, skills, agents, and one-command install.",
+  "type": "module",
+  "license": "MIT",
+  "author": "mrxxxcode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrxxxcode/puku-cli-windows-powerpack.git"
+  },
+  "homepage": "https://github.com/mrxxxcode/puku-cli-windows-powerpack#readme",
+  "bugs": {
+    "url": "https://github.com/mrxxxcode/puku-cli-windows-powerpack/issues"
+  },
+  "keywords": [
+    "puku-cli",
+    "puku",
+    "windows",
+    "terminal",
+    "cli",
+    "developer-tools",
+    "hooks",
+    "mouse",
+    "dotfiles",
+    "permissions",
+    "autopilot"
+  ],
+  "bin": {
+    "puku-powerpack": "bin/puku-powerpack.mjs",
+    "puku-mode": "bin/puku-mode.mjs",
+    "puku-mouse": "bin/puku-mouse.mjs"
+  },
+  "files": [
+    "bin/",
+    "patch/",
+    "templates/",
+    "doctor/",
+    "docs/",
+    "install.sh",
+    "install.ps1"
+  ],
+  "scripts": {
+    "test": "node tests/run-all.mjs",
+    "test:patcher": "node tests/test-patcher.mjs",
+    "test:settings": "node tests/test-settings.mjs",
+    "test:hooks": "node tests/test-hooks.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

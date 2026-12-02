@@ -1,0 +1,50 @@
+{
+  "name": "readonly",
+  "description": "Review-only mode. Every state-mutating tool is denied; the model may read, search and explain but not change anything.",
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "deny": [
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "MultiEdit",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git merge:*)",
+      "Bash(git rebase:*)",
+      "Bash(git reset:*)",
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "Bash(git apply:*)",
+      "Bash(git stash:*)",
+      "Bash(npm publish:*)",
+      "Bash(rm:*)",
+      "Bash(del:*)",
+      "Bash(Remove-Item:*)",
+      "Bash(rddir:*)",
+      "Bash(mkdir:*)",
+      "Bash(move:*)",
+      "Bash(mv:*)",
+      "Bash(cp:*)",
+      "Bash(copy:*)"
+    ],
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "LS",
+      "WebFetch",
+      "WebSearch",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git blame:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(wc:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)"
+    ]
+  }
+}

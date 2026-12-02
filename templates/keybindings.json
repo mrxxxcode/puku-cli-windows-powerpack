@@ -1,0 +1,13 @@
+{
+  "bindings": [
+    {
+      "context": "Chat",
+      "bindings": {
+        "ctrl+alt+m": "command:mode",
+        "ctrl+alt+c": "command:compact",
+        "ctrl+alt+h": "command:help",
+        "ctrl+alt+r": "command:review"
+      }
+    }
+  ]
+}

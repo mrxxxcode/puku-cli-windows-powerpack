@@ -1,0 +1,41 @@
+# Secrets & local state — NEVER commit these
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+id_rsa*
+credentials.json
+secrets.json
+token.json
+puku-cli.json
+.mcp.json
+*.local.json
+settings.local.json
+
+# puku-cli runtime state
+backups/
+audit/
+history.jsonl
+sessions/
+projects/
+shell-snapshots/
+file-history/
+tasks/
+browser-profile/
+agent-memory/
+plans/
+
+# Patch artifacts
+*.orig
+*.orig-*
+*.rej
+*.bak
+
+# Node
+node_modules/
+npm-debug.log*
+*.tgz
+.DS_Store
+Thumbs.db

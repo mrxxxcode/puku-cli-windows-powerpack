@@ -1,0 +1,45 @@
+{
+  "name": "autopilot",
+  "description": "Headless / CI mode. Broadly permissive, but still hard-denies the irreversibly destructive operations so a runaway agent cannot destroy the machine.",
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "LS",
+      "Edit",
+      "Write",
+      "WebFetch",
+      "WebSearch",
+      "Bash(git:*)",
+      "Bash(npm:*)",
+      "Bash(node:*)",
+      "Bash(pnpm:*)",
+      "Bash(yarn:*)",
+      "Bash(python:*)",
+      "Bash(py:*)",
+      "Bash(pip:*)",
+      "Bash(cargo:*)",
+      "Bash(go:*)",
+      "Bash(make:*)",
+      "Bash(docker:*)"
+    ],
+    "deny": [
+      "Bash(rm -rf /:*)",
+      "Bash(rm -rf ~:*)",
+      "Bash(rm -rf /*:*)",
+      "Bash(format:*)",
+      "Bash(diskpart:*)",
+      "Bash(mkfs:*)",
+      "Bash(Remove-Item -Recurse -Force C:*)",
+      "Bash(dd if=*:*)",
+      "Bash(shutdown:*)",
+      "Bash(reboot:*)"
+    ],
+    "ask": [
+      "Bash(npm publish:*)",
+      "Bash(git push:*)"
+    ]
+  }
+}
