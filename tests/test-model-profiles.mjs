@@ -814,24 +814,59 @@ const BUNDLE = findBundle();
 if (!BUNDLE) {
   console.log('  \x1b[90m- skipped (no bundle installed)\x1b[0m');
 } else {
+  // The live bundle may ALREADY carry the patch — the toolkit installs it
+  // in place, and `apply` is idempotent by design, so it returns null when
+  // the marker is present. The test therefore has to cope with both states:
+  //
+  //   fresh      — apply() returns a new bundle, and we check that one.
+  //   already on — apply() returns null, and the live bundle IS the
+  //                patched bundle, so we check that.
+  //
+  // Asserting on the *outcome* (the bundle parses and launches) rather
+  // than on the *process* (apply() returned an object) keeps the test
+  // meaningful in both states.
+  const liveSrc = fs.readFileSync(BUNDLE, 'utf8');
+  const alreadyPatched = liveSrc.includes(MODEL_PATCH.marker);
+
+  function patchedBundle() {
+    if (alreadyPatched) return liveSrc;
+    const res = MODEL_PATCH.apply(liveSrc);
+    assert(res, 'the patch returned null against an unpatched live bundle');
+    return res.src;
+  }
+
   await t('the patch applies to the live bundle', () => {
-    const src = fs.readFileSync(BUNDLE, 'utf8');
-    const res = MODEL_PATCH.apply(src);
+    if (alreadyPatched) {
+      assert(
+        liveSrc.includes(MODEL_PATCH.marker),
+        'the live bundle does not carry the patch marker'
+      );
+      return;
+    }
+    const res = MODEL_PATCH.apply(liveSrc);
     assert(res, 'the patch returned null against the live bundle');
   });
 
   await t('the live bundle still has every anchor', () => {
-    const src = fs.readFileSync(BUNDLE, 'utf8');
+    // The anchors are CONSUMED by the patch — the replacement text replaces
+    // them. So an already-patched bundle legitimately no longer contains
+    // them. What must hold in both states is that the patch's own output
+    // is present, or its inputs are.
+    if (alreadyPatched) {
+      assert(
+        liveSrc.includes(MODEL_PATCH.marker),
+        'the patched live bundle is missing the marker'
+      );
+      return;
+    }
     for (const anchor of MODEL_PATCH.anchors) {
-      assert(src.includes(anchor), `missing: ${anchor.slice(0, 48)}`);
+      assert(liveSrc.includes(anchor), `missing: ${anchor.slice(0, 48)}`);
     }
   });
 
   await t('the patched live bundle parses', () => {
-    const src = fs.readFileSync(BUNDLE, 'utf8');
-    const res = MODEL_PATCH.apply(src);
     const file = path.join(TMP, 'patched-live.mjs');
-    fs.writeFileSync(file, res.src);
+    fs.writeFileSync(file, patchedBundle());
     const out = spawnSync(process.execPath, ['--check', file], {
       encoding: 'utf8',
     });
@@ -839,13 +874,10 @@ if (!BUNDLE) {
   });
 
   await t('the patched live bundle launches', () => {
-    const src = fs.readFileSync(BUNDLE, 'utf8');
-    const res = MODEL_PATCH.apply(src);
-
     // The bundle resolves its own node_modules by its own path, so the
     // copy has to live INSIDE dist/.
     const live = path.join(path.dirname(BUNDLE), 'cli.pp-test.mjs');
-    fs.writeFileSync(live, res.src);
+    fs.writeFileSync(live, patchedBundle());
     try {
       const out = spawnSync(process.execPath, [live, '--version'], {
         encoding: 'utf8',

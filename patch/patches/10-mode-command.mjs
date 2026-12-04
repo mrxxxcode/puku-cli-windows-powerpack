@@ -85,7 +85,9 @@ var puku_powerpack_cmd_v1 = (function () {
     "doctor", "keybindings", "mouse", "godmode", "sandbox", "replay",
     "dragdrop", "drag-drop", "dnd", "mode",
     "where", "tasks", "diff", "why",
-    "hosts", "secrets", "model"
+    "hosts", "secrets", "model",
+    "swarm", "team", "teams",
+    "theme"
   ];
 
   function modeList() {
@@ -177,6 +179,8 @@ var puku_powerpack_cmd_v1 = (function () {
       "- \`/pp model on|off\` — enable or disable the extra models",
       "- \`/pp model profile <name>\` — apply a named model profile",
       "- \`/pp model tier <name>\` — apply a guardrail tier",
+      "- \`/pp swarm\` — the agent-team gate state and the available teams",
+      "- \`/pp theme\` — the theme presets and the active palette",
       "",
       "Use \`/pp mode list\` for the full list of modes."
     ].join("\\n");
@@ -515,6 +519,195 @@ var puku_powerpack_cmd_v1 = (function () {
     lines.push("Apply a profile with \`/pp model profile <name>\`.");
     lines.push("Switch to a tier with \`/pp model tier <name>\`.");
     lines.push("Pick any model with \`/model <id>\` — the extras are in the picker.");
+    return lines.join("\\n");
+  }
+
+  // ------------------------------------------------------------------
+  // /pp swarm
+  // ------------------------------------------------------------------
+  // The swarm gate is three-state, and this report mirrors the toolkit's
+  // own gate exactly:
+  //
+  //   off       — upstream behaviour, byte-identical.
+  //   read-only — the team tools, the mailbox and the shared task list
+  //               work; spawning a teammate is refused.
+  //   full      — everything works, including spawning teammates.
+  //
+  // The gate is read from the SAME settings file the bundle's helper
+  // reads, so what this reports is what the CLI will actually do.
+  function swarmGateState(settings) {
+    try {
+      var raw = process.env.PUKU_POWERPACK_SWARM;
+      if (typeof raw === "string") {
+        var v = raw.trim().toLowerCase();
+        if (v === "off" || v === "0" || v === "false" || v === "no") return "off";
+        if (v === "read-only" || v === "readonly" || v === "ro") return "read-only";
+        if (v === "1" || v === "true" || v === "yes" || v === "on" || v === "full") return "full";
+        return "off";
+      }
+      if (raw === false) return "off";
+      if (raw === true) return "full";
+      var s = settings;
+      if (!s || typeof s !== "object") return "off";
+      var block = s.powerpack && typeof s.powerpack === "object" && s.powerpack.swarm && typeof s.powerpack.swarm === "object"
+        ? s.powerpack.swarm
+        : (s.swarm && typeof s.swarm === "object" ? s.swarm : {});
+      if (block.enabled !== true) return "off";
+      if (block.spawnTeammates === true && block.acknowledgeTokenCost === true) return "full";
+      return "read-only";
+    } catch (e) { return "off"; }
+  }
+
+  function swarmConfigDir() {
+    var dir = process.env.PUKU_CONFIG_DIR;
+    if (dir) return dir;
+    var homeDir = process.env.USERPROFILE || process.env.HOME || "";
+    return homeDir ? homeDir + "/.puku-cli" : "";
+  }
+
+  function swarmReport() {
+    var lines = ["**Swarm (agent teams)**", ""];
+    var configDir = swarmConfigDir();
+    var settings = null;
+    try {
+      var fs = ut();
+      var file = configDir + "/settings.json";
+      if (configDir && fs.existsSync(file)) {
+        settings = JSON.parse(fs.readFileSync(file, "utf8"));
+      }
+    } catch (e) { settings = null; }
+
+    var state = swarmGateState(settings);
+    var label = state === "full" ? "**full**" : (state === "read-only" ? "**read-only**" : "off");
+    lines.push("- gate: " + label);
+    lines.push("- backend: in-process (pure JS — no tmux, no PTY, no WSL)");
+
+    // The team definitions on disk.
+    var teams = [];
+    var teamErrors = [];
+    try {
+      var fs2 = ut();
+      var teamsDir = configDir + "/teams";
+      if (configDir && fs2.existsSync(teamsDir)) {
+        var entries = fs2.readdirSync(teamsDir);
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].indexOf(".swarm.json") === -1) continue;
+          try {
+            var parsed = JSON.parse(fs2.readFileSync(teamsDir + "/" + entries[i], "utf8"));
+            if (parsed && typeof parsed === "object") {
+              if (!parsed.name) parsed.name = entries[i].replace(/\\.swarm\\.json$/, "");
+              teams.push(parsed);
+            }
+          } catch (e2) {
+            teamErrors.push(entries[i]);
+          }
+        }
+      }
+    } catch (e) { /* an unreadable directory is not worth failing over */ }
+    teams.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+
+    lines.push("- teams: " + teams.length);
+    lines.push("");
+
+    if (teams.length) {
+      lines.push("| team | teammates |");
+      lines.push("| --- | --- |");
+      for (var t = 0; t < teams.length; t++) {
+        var mates = teams[t].teammates || [];
+        lines.push("| \`" + teams[t].name + "\` | " + mates.length + " |");
+      }
+      lines.push("");
+    }
+
+    if (state === "off") {
+      lines.push("The swarm is **off**. The team tools are not available.");
+      lines.push("");
+      lines.push("Turn it on with:");
+      lines.push("");
+      lines.push("\`puku-powerpack swarm enable\`");
+      lines.push("");
+      lines.push("That gives you the team tools, the teammate mailbox and the");
+      lines.push("shared task list. Spawning a teammate needs a second");
+      lines.push("acknowledgement, because a team costs significantly more");
+      lines.push("tokens than a single agent:");
+      lines.push("");
+      lines.push("\`puku-powerpack swarm enable --full\`");
+    } else if (state === "read-only") {
+      lines.push("The swarm is **read-only**. The team tools, the teammate mailbox");
+      lines.push("and the shared task list work. Spawning a teammate does not.");
+      lines.push("");
+      lines.push("To allow spawning:");
+      lines.push("");
+      lines.push("\`puku-powerpack swarm enable --full\`");
+    } else {
+      lines.push("The swarm is **full**. The team tools, the teammate mailbox, the");
+      lines.push("shared task list and teammate spawning all work.");
+    }
+    lines.push("");
+
+    if (teamErrors.length) {
+      lines.push("Unreadable team definitions: " + teamErrors.join(", "));
+      lines.push("");
+    }
+
+    lines.push("Team templates: \`puku-powerpack swarm templates\`");
+    lines.push("Create one: \`puku-powerpack swarm create <name> <template>\`");
+    lines.push("");
+    return lines.join("\\n");
+  }
+
+  // ------------------------------------------------------------------
+  // /pp theme
+  // ------------------------------------------------------------------
+  // The theme-presets patch injects extra presets into the existing
+  // /theme picker. There is no separate theme command to call, so this
+  // report answers the questions a user actually has: is the patch
+  // applied, is it disabled, and what presets did it add?
+  function themeReport() {
+    var lines = ["**Themes**", ""];
+    var disabled = process.env.PUKU_POWERPACK_THEMES === "off";
+
+    // The preset patch injects a hoisted helper that returns the preset
+    // catalogue. If the patch is applied the helper exists; if not, it is
+    // undefined and the report says so.
+    var names = null;
+    try {
+      if (typeof pukuPowerpackThemePresets === "function") {
+        var preset = pukuPowerpackThemePresets();
+        names = preset && preset.names ? preset.names : null;
+      }
+    } catch (e) { names = null; }
+
+    if (disabled) {
+      lines.push("- presets: **disabled** (\`PUKU_POWERPACK_THEMES=off\`)");
+      lines.push("");
+      lines.push("The powerpack theme presets are hidden. The built-in");
+      lines.push("dark/light themes are unaffected.");
+      lines.push("");
+      return lines.join("\\n");
+    }
+
+    if (!names || !names.length) {
+      lines.push("- presets: **not installed**");
+      lines.push("");
+      lines.push("The theme-presets patch is not applied to this bundle.");
+      lines.push("Run \`puku-powerpack install\` to add it, then restart");
+      lines.push("puku-cli.");
+      lines.push("");
+      lines.push("The built-in \`/theme\` picker works either way.");
+      lines.push("");
+      return lines.join("\\n");
+    }
+
+    lines.push("- presets: **" + names.length + "**");
+    lines.push("");
+    for (var i = 0; i < names.length; i++) {
+      lines.push("- \`" + names[i] + "\`");
+    }
+    lines.push("");
+    lines.push("Pick one with \`/theme\` — the presets appear in the");
+    lines.push("existing picker alongside dark and light.");
+    lines.push("");
     return lines.join("\\n");
   }
 
@@ -1010,6 +1203,10 @@ var puku_powerpack_cmd_v1 = (function () {
       if (sub === "hosts") return { type: "text", value: hostsReport() };
       if (sub === "secrets") return { type: "text", value: secretsReport() };
       if (sub === "model") return { type: "text", value: modelReport() };
+      if (sub === "swarm" || sub === "team" || sub === "teams") {
+        return { type: "text", value: swarmReport() };
+      }
+      if (sub === "theme") return { type: "text", value: themeReport() };
       if (sub === "model on") {
         process.env.PUKU_POWERPACK_MODELS = "on";
         return { type: "text", value: "Extra models and guardrail tiers enabled for this session.\\n\\n" + modelReport() };
@@ -1142,7 +1339,7 @@ var puku_powerpack_cmd_v1 = (function () {
     name: "mode",
     aliases: ["permissions", "perm", "pp"],
     description: "Switch permission mode (auto/plan/manual/acceptEdits/dontAsk/bypass) — /pp for powerpack diagnostics",
-    argumentHint: "[mode|list|reset] | pp [doctor|godmode|sandbox|dragdrop|replay|mouse|keybindings|where|tasks|diff|why]",
+    argumentHint: "[mode|list|reset] | pp [doctor|godmode|sandbox|dragdrop|replay|mouse|keybindings|where|tasks|diff|why|swarm|theme]",
     supportsNonInteractive: true,
     load: function () {
       return Promise.resolve({ call: call });
@@ -1156,6 +1353,11 @@ export default {
   description: '/mode and /pp slash commands for permission mode + powerpack diagnostics',
   marker: MARKER,
   required: false,
+
+  // The injected implementation, published so the test suite can exercise
+  // the /pp report helpers directly (gate state, team listing) without
+  // having to reverse-engineer them out of a patched bundle.
+  __testImpl: IMPL,
 
   // The anchors this patch claims, published so the patcher can detect
   // that two patches are competing for the same region.

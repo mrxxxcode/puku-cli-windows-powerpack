@@ -15,6 +15,7 @@ puku-cli.json
 settings.local.json
 
 # puku-cli runtime state
+.puku-cli/
 backups/
 audit/
 history.jsonl

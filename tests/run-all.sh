@@ -29,6 +29,8 @@ SUITES=(
   "test-clipboard.mjs"
   "test-themes.mjs"
   "test-model-profiles.mjs"
+  "test-swarm.mjs"
+  "test-swarm-patches.mjs"
 )
 
 FAILED=0

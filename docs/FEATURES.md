@@ -22,6 +22,7 @@ Every feature, with the exact configuration. Copy-paste ready.
 - [Replay browser](#replay-browser)
 - [Themes](#themes)
 - [Models](#models)
+- [Swarm](#swarm)
 - [Hosts](#hosts)
 - [Credentials](#credentials)
 - [PATH repair](#path-repair)
@@ -51,6 +52,8 @@ Available inside puku-cli once the patch is applied.
 | `/pp keybindings` | Show whether keybinding customization is enabled |
 | `/pp theme` | List / apply a theme preset, or preview the palettes |
 | `/pp model` | Show the model tiers, profiles and extra models |
+| `/pp swarm` | The agent-team gate state and the available teams |
+| `/pp theme` | The theme presets and the active palette |
 | `/pp hosts` | List the configured remote hosts |
 | `/pp secrets` | List the stored secret names |
 | `/pp where` | cwd, config dir, mode, MCP servers, plugins, agents |
@@ -670,6 +673,51 @@ Full detail: [`MODELS.md`](MODELS.md).
 
 ---
 
+## Swarm
+
+Run puku-cli's **agent teams** on Windows. A team lead spawns teammates
+with independent contexts; they talk through a mailbox and share one task
+list.
+
+puku-cli already ships the whole implementation — the Powerpack supplies the
+missing piece: upstream gates it behind one function that is closed for
+ordinary users, and its two documented escape hatches are a global env var
+with no acknowledgement and a `--agent-teams` flag the CLI rejects. The
+Powerpack replaces that with a **three-state, settings-based gate**.
+
+```powershell
+puku-powerpack swarm enable           # team tools + mailbox + task list
+puku-powerpack swarm enable --full    # …and spawning teammates
+puku-powerpack swarm status           # the current state
+puku-powerpack swarm templates        # the three team templates
+puku-powerpack swarm create MyTeam review
+puku-powerpack swarm disable
+```
+
+| State | Team tools | Mailbox | Task list | Spawning |
+|---|---|---|---|---|
+| `off` | ✗ | ✗ | ✓ | ✗ |
+| `read-only` | ✓ | ✓ | ✓ | ✗ |
+| `full` | ✓ | ✓ | ✓ | ✓ |
+
+`off` is byte-identical to upstream. `full` needs **two** acknowledgements
+(`spawnTeammates` and `acknowledgeTokenCost`) because a team costs
+significantly more tokens than a single agent.
+
+The backend is **in-process** — pure JavaScript, no PTY, no `tmux`, no WSL.
+It is the Windows-safe path, and upstream already picks it by default on
+native Windows.
+
+The kill switch is one env var:
+
+```powershell
+$env:PUKU_POWERPACK_SWARM = "off"; puku-cli
+```
+
+Full detail: [`SWARM.md`](SWARM.md).
+
+---
+
 ## Hosts
 
 A remote-host manager: a managed table, an SSH-config reader, remote
@@ -877,6 +925,8 @@ When a patch fails, the error names the file:
 | `90-clipboard-rightclick.mjs` | clipboard paste/copy and right-click paste | `puku_powerpack_clipboard_rightclick_v1` |
 | `95-theme-presets.mjs` | Ghostty / MobaXterm / Solarized theme presets | `puku_powerpack_theme_presets_v1` |
 | `96-model-profiles.mjs` | extra models, `pp-*` tiers, model profiles | `puku_powerpack_model_profiles_v1` |
+| `97-swarm-teams.mjs` | the agent-team gate: `TeamCreate` / `TeamDelete` / mailbox | `puku_powerpack_swarm_teams_v1` |
+| `98-swarm-spawn.mjs` | teammate spawning, behind a second acknowledgement | `puku_powerpack_swarm_spawn_v1` |
 
 Check what is applied:
 

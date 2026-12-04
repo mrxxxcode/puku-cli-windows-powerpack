@@ -1,7 +1,7 @@
 {
   "name": "puku-cli-windows-powerpack",
-  "version": "1.3.0",
-  "description": "Powerful, upgrade-safe customization toolkit for puku-cli on Windows — /mode patching, godmode, mouse-click chat composer, drag-and-drop files, colorized replay browser, Windows-aware hooks, skills, agents, and one-command install.",
+  "version": "1.4.0",
+  "description": "Powerful, upgrade-safe customization toolkit for puku-cli on Windows — /mode patching, godmode, swarm agent teams, mouse-click chat composer, drag-and-drop files, colorized replay browser, Windows-aware hooks, skills, agents, and one-command install.",
   "type": "module",
   "license": "MIT",
   "author": "mrxxxcode",
@@ -27,7 +27,9 @@
     "autopilot",
     "godmode",
     "drag-and-drop",
-    "replay"
+    "replay",
+    "swarm",
+    "agent-teams"
   ],
   "bin": {
     "puku-powerpack": "bin/puku-powerpack.mjs",
@@ -63,6 +65,8 @@
     "test:clipboard": "node tests/test-clipboard.mjs",
     "test:themes": "node tests/test-themes.mjs",
     "test:model-profiles": "node tests/test-model-profiles.mjs",
+    "test:swarm": "node tests/test-swarm.mjs",
+    "test:swarm-patches": "node tests/test-swarm-patches.mjs",
     "doctor": "node doctor/check.mjs",
     "status": "node bin/puku-powerpack.mjs status"
   },

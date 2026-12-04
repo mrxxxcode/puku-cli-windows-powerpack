@@ -11,6 +11,166 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [1.4.0] — 2026-12-04
+
+**Swarm agent teams.** puku-cli already ships a complete agent-team
+implementation — `TeamCreate`, `TeamDelete`, `SendMessage`, in-process
+teammates, a mailbox and a shared task list — but gates all of it behind a
+single function that is closed for ordinary users. This release opens that
+gate, safely.
+
+### Added
+
+#### `puku-powerpack swarm` — the agent-team gate
+
+Upstream's gate is one function, `no()`, used at 102 call sites. It does
+**two** different jobs:
+
+1. **Visibility** — `isEnabled()` on `TeamCreate`, `TeamDelete` and
+   `SendMessage`; the mailbox hooks; the rendering; the task-owner
+   attribution.
+2. **Spawn authorisation** — the `Agent` tool refuses a `team_name` when
+   `no()` is false.
+
+Its two documented escape hatches are both unusable in practice:
+`PUKU_CLI_EXPERIMENTAL_AGENT_TEAMS` is a global env var that grants full
+access with no acknowledgement, and `--agent-teams` is rejected by the
+CLI's own option parser (`error: unknown option '--agent-teams'`).
+
+The Powerpack supplies the missing piece — a **three-state, settings-based,
+opt-in, reversible gate**:
+
+| State | Team tools | Mailbox | Task list | Spawning |
+|---|---|---|---|---|
+| `off` | ✗ | ✗ | ✓ | ✗ |
+| `read-only` | ✓ | ✓ | ✓ | ✗ |
+| `full` | ✓ | ✓ | ✓ | ✓ |
+
+- `off` is **byte-identical to upstream** — asserted by the test suite.
+- `full` needs **two** explicit acknowledgements (`spawnTeammates` and
+  `acknowledgeTokenCost`), because a team costs significantly more tokens
+  than a single agent.
+- The kill switch is one env var: `PUKU_POWERPACK_SWARM=off`.
+- An unrecognised env value and malformed settings both **fail closed** to
+  `off`.
+- `PUKU_CLI_EXPERIMENTAL_AGENT_TEAMS` is deliberately **ignored** — the
+  toolkit does not silently inherit upstream's unacknowledged access.
+
+New commands:
+
+```powershell
+puku-powerpack swarm enable           # team tools + mailbox + task list
+puku-powerpack swarm enable --full    # …and spawning teammates
+puku-powerpack swarm disable
+puku-powerpack swarm status
+puku-powerpack swarm templates
+puku-powerpack swarm create <team> <template>
+puku-powerpack swarm show <team>
+puku-powerpack swarm list
+puku-powerpack swarm path <team>
+```
+
+New in-session command: **`/pp swarm`** — the gate state, the backend, the
+teams on disk, and the exact command to run next.
+
+New module: `lib/swarm.mjs` — the pure, testable gate, name
+normalisation, template catalogue, definition validator and status
+snapshot. Every fs function takes an explicit path.
+
+New patches:
+
+| Patch | Marker | Effect |
+|---|---|---|
+| `97-swarm-teams.mjs` | `puku_powerpack_swarm_teams_v1` | opens `no()` when the gate is not `off` |
+| `98-swarm-spawn.mjs` | `puku_powerpack_swarm_spawn_v1` | permits spawning only in `full` |
+
+`98-swarm-spawn.mjs` depends on `97-swarm-teams.mjs`.
+
+#### Team templates — three, deliberately
+
+| Template | Teammates | Shape |
+|---|---|---|
+| `review` | 3 | all read-only; each reviews a different area |
+| `research` | 3 | two readers + one synthesiser, all read-only |
+| `refactor` | 2 | each with an explicit, disjoint set of files |
+
+There is deliberately **no parallel-coding template**. Two teammates editing
+the same file is the classic agent-team failure mode, and upstream's task
+list does not prevent it. A team is capped at 5 teammates; Claude Code
+recommends 3–5.
+
+The definition validator **refuses** to create a team that:
+
+- has no teammates, or more than 5;
+- has a teammate with no `prompt`;
+- has two teammates with the same `name`;
+- has a teammate that is not `readOnly` and does not declare a non-empty
+  `fileOwnership`;
+- has two teammates whose `fileOwnership` overlaps.
+
+#### The name-normalisation trap, surfaced
+
+Upstream uses two different normalisation functions:
+
+```js
+N7(e)  = e.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase()   // config dir
+Qae(e) = e.replace(/[^a-zA-Z0-9_-]/g, "-")               // tasks + mailbox
+```
+
+For a team named `MyTeam` the config lands at `teams/myteam/` while the
+mailbox lands at `teams/MyTeam/` — on a case-sensitive filesystem that
+**splits the team in two**. On Windows it works by accident.
+
+The toolkit now *suggests* a lower-case name, *reports* the divergence in
+`swarm path` and in the create output, and never silently renames an
+existing team (which would orphan a running team's mailbox).
+
+#### The Windows backend is the safe one
+
+Upstream's `teammateMode` is `["auto", "tmux", "in-process"]`. On native
+Windows `auto` resolves to **in-process** — pure JavaScript, no PTY, no
+POSIX signals, no `tmux`, no WSL. Teardown is `abortController.abort()`.
+The swarm feature needs no Windows-specific work.
+
+### Fixed
+
+#### `/pp theme` was advertised but did not exist
+
+`cmdHelp()` advertised `/pp theme`, but `theme` was not in `PP_HEADS` and
+there was no `sub === "theme"` dispatcher branch — the command was dead on
+arrival. There is now a real `themeReport()` that says whether the theme
+presets are installed, disabled (`PUKU_POWERPACK_THEMES=off`), or present,
+and lists them.
+
+### Added (tests)
+
+Two new suites, 114 new checks:
+
+- `tests/test-swarm.mjs` — 54 checks: the full three-state gate table,
+  name normalisation, the `N7`/`Qae` divergence, template validation,
+  deterministic merge, atomic writes, the status snapshot.
+- `tests/test-swarm-patches.mjs` — 60 checks: anchor uniqueness against the
+  **live** bundle, apply/idempotency/`AnchorError`, `node --check`, the
+  live-bundle launch smoke test, and the highest-value test of all — a
+  **runtime tool-list probe** that instruments the patched bundle and
+  asserts that `TeamCreate`/`TeamDelete` appear when the gate is open and
+  are absent when it is `off`, that the `off` tool list is identical to
+  upstream's, and that the kill switch restores upstream exactly.
+
+The suite also asserts that upstream's *"teammates cannot spawn other
+teammates"* guard — the `Nie` tool-restriction set and the `NHt` function —
+is **byte-identical** after patching. The swarm feature does not weaken it.
+
+### Documentation
+
+- `docs/SWARM.md` — the gate, the templates, the team directory, the
+  case-sensitivity trap, the environment variables, and an 11-step manual
+  verification script.
+- `docs/FEATURES.md` — a Swarm section, the `/pp swarm` and `/pp theme`
+  rows, and the two new patches in the shipped-patches table.
+- `README.md` — a Swarm feature section, the command tables, and the
+  roadmap.
+
 ## [1.3.0] — 2026-12-04
 
 The patcher stops lying, Shift+Tab reaches godmode, and four new

@@ -7,12 +7,12 @@
 Slash commands · Mouse-click chat composer · Windows-aware hooks ·
 Auto-fixed PATH · Permission packs · Skills · Agents · Keybindings ·
 Godmode · Drag-and-drop files · Clipboard & right-click · Colorized
-replay browser · Theme presets · Model tiers · Host manager · Encrypted
-credential store
+replay browser · Theme presets · Model tiers · Swarm agent teams ·
+Host manager · Encrypted credential store
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-blue.svg)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-24%20suites%20passing-brightgreen.svg)](tests/run-all.sh)
+[![Tests](https://img.shields.io/badge/tests-26%20suites%20passing-brightgreen.svg)](tests/run-all.sh)
 [![Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/WINDOWS.md)
 
 </div>
@@ -332,6 +332,42 @@ puku-secrets doctor                       # check your exposure
 
 → [`docs/SECRETS.md`](docs/SECRETS.md)
 
+### 1j. 🐝 Swarm — agent teams on Windows
+
+puku-cli already ships a complete **agent-team** implementation: `TeamCreate`,
+`TeamDelete`, `SendMessage`, in-process teammates, a mailbox and a shared
+task list. What it does *not* ship is a way to turn it on — upstream gates
+the whole thing behind one function that is closed for ordinary users, and
+its two documented escape hatches are a global env var with no
+acknowledgement and a `--agent-teams` flag the CLI rejects outright.
+
+The Powerpack supplies the missing piece: a **three-state, settings-based
+gate**.
+
+```powershell
+puku-powerpack swarm enable           # team tools + mailbox + task list
+puku-powerpack swarm enable --full    # …and spawning teammates
+puku-powerpack swarm status           # the current state
+puku-powerpack swarm templates        # the three team templates
+puku-powerpack swarm create MyTeam review
+puku-powerpack swarm disable
+```
+
+| State | Team tools | Mailbox | Task list | Spawning |
+|---|---|---|---|---|
+| `off` | ✗ | ✗ | ✓ | ✗ |
+| `read-only` | ✓ | ✓ | ✓ | ✗ |
+| `full` | ✓ | ✓ | ✓ | ✓ |
+
+- `off` is **byte-identical to upstream** — asserted by the test suite
+- `full` needs **two** acknowledgements, because a team costs significantly
+  more tokens than a single agent
+- The backend is **in-process**: pure JavaScript, no PTY, no `tmux`, no WSL
+- The kill switch is one env var: `PUKU_POWERPACK_SWARM=off`
+- Upstream's *"teammates cannot spawn teammates"* guard is left untouched
+
+→ [`docs/SWARM.md`](docs/SWARM.md)
+
 ### 2. 🖱️ Click-to-focus chat composer
 
 puku-cli already ships a complete terminal mouse stack — SGR 1006 encoding,
@@ -532,6 +568,11 @@ puku-powerpack theme list      # the theme presets
 puku-powerpack theme <preset>  # apply one
 puku-powerpack theme --reset   # back to the upstream theme
 puku-powerpack model           # the model tiers, profiles and extra models
+puku-powerpack swarm status    # the agent-team gate state
+puku-powerpack swarm templates # the team templates
+puku-powerpack swarm enable    # turn the swarm on (--full to allow spawning)
+puku-powerpack swarm create MyTeam review
+puku-powerpack swarm disable   # turn it off again
 puku-powerpack hosts list      # the remote hosts
 puku-powerpack secrets list    # the stored secret NAMES
 puku-powerpack uninstall       # restore everything to pristine
@@ -566,6 +607,8 @@ Inside puku-cli:
 /pp replay         # replay browser status
 /pp theme          # list / apply a theme preset
 /pp model          # the model tiers and profiles
+/pp swarm          # the agent-team gate state and the available teams
+/pp theme          # the theme presets and the active palette
 /pp hosts          # the configured remote hosts
 /pp secrets        # the stored secret names
 /pp mouse on       # toggle mouse tracking live
@@ -607,10 +650,12 @@ bash tests/run-all.sh
   --- test-clipboard.mjs           49 passed, 0 failed
   --- test-themes.mjs              56 passed, 0 failed
   --- test-model-profiles.mjs      80 passed, 0 failed
+  --- test-swarm.mjs               54 passed, 0 failed
+  --- test-swarm-patches.mjs       60 passed, 0 failed
   --- test-fresh-install.sh        20 passed, 0 failed
   --- smoke (bin)                   6 passed
 
-  all 24 suites passed
+  all 26 suites passed
 ```
 
 The patcher tests never touch your live bundle — they work on copies and
@@ -657,13 +702,16 @@ puku-cli-windows-powerpack/
 │       ├── 80-godmode-availability.mjs  godmode without --allow-god-mode
 │       ├── 90-clipboard-rightclick.mjs clipboard + right-click paste
 │       ├── 95-theme-presets.mjs  Ghostty / MobaXterm / Solarized presets
-│       └── 96-model-profiles.mjs extra models, pp-* tiers, profiles
+│       ├── 96-model-profiles.mjs extra models, pp-* tiers, profiles
+│       ├── 97-swarm-teams.mjs   opens the agent-team gate
+│       └── 98-swarm-spawn.mjs   teammate spawning, behind an ack
 ├── lib/                         pure, testable modules
 │   ├── srtwin.mjs               resolves the vendored puku-win.exe (read-only)
 │   ├── clipboard.mjs            clipboard read/write + OSC 52
 │   ├── dragdrop.mjs             terminal file-drop detection
 │   ├── themes.mjs               palette parsing + theme presets
 │   ├── models.mjs               model tiers + per-task profiles
+│   ├── swarm.mjs                the agent-team gate + team templates
 │   ├── hosts.mjs                ssh config parsing + host management
 │   └── credentials.mjs          three backends, no secret ever logged
 ├── templates/                   copied into ~/.puku-cli
@@ -672,7 +720,7 @@ puku-cli-windows-powerpack/
 │   ├── hooks/  skills/  agents/  packs/
 ├── tools/                       developer helpers for authoring patches
 ├── doctor/check.mjs             diagnostics
-├── tests/                       24 suites
+├── tests/                       26 suites
 └── docs/
     ├── FEATURES.md              every feature, copy-paste ready
     ├── WINDOWS.md               the Windows pitfall compendium
@@ -683,6 +731,7 @@ puku-cli-windows-powerpack/
     ├── CLIPBOARD.md             clipboard, right-click, OSC 52
     ├── THEMES.md                theme presets + colourblind mode
     ├── MODELS.md                model tiers + per-task profiles
+    ├── SWARM.md                 agent teams: the gate, templates, teams
     ├── HOSTS.md                 the remote host manager
     └── SECRETS.md               the credential store
 ```
@@ -692,6 +741,18 @@ puku-cli-windows-powerpack/
 ## 🛣️ Roadmap
 
 The toolkit is designed to grow without breaking.
+
+**Shipped (v1.4.0)**
+
+- [x] **Swarm agent teams** — puku-cli already ships `TeamCreate`,
+      `TeamDelete`, `SendMessage`, in-process teammates, a mailbox and a
+      shared task list, but gates all of it behind a function that is closed
+      for ordinary users. The powerpack opens it with a **three-state
+      gate**: `off` (byte-identical to upstream), `read-only` (team tools +
+      mailbox + task list) and `full` (spawning too, behind a second
+      acknowledgement because a team costs significantly more tokens).
+      Three team templates, a definition validator that refuses
+      overlapping `fileOwnership`, and a one-env-var kill switch.
 
 **Shipped (v1.3.0)**
 
@@ -753,11 +814,11 @@ The toolkit is designed to grow without breaking.
 - [x] Session inspectors — `/pp where`, `/pp tasks`, `/pp diff`
 - [x] Per-patch implementation validation — the patcher checks each patch's
       own code before splicing it, and names the file when it is wrong
-- [x] 700+ passing tests across 24 suites
+- [x] 700+ passing tests across 26 suites
 - [x] Audit log, doctor, status, restore
 - [x] A repo-hygiene test that fails if any file hardcodes a local path
 
-**Next (v1.4)**
+**Next (v1.5)**
 
 - [ ] Auto-update: a scheduled task that re-applies patches after
       `npm install -g @puku/puku-cli@latest`

@@ -1648,6 +1648,323 @@ async function cmdModel(args) {
 }
 
 
+// -------------------------------------------------------------------- swarm
+
+/**
+ * The settings file the swarm gate reads.
+ *
+ * The bundle's helper resolves `PUKU_CONFIG_DIR` first and falls back to
+ * `~/.puku-cli`, so this is the same file in the normal case.
+ */
+function swarmSettingsFile() {
+  const dir = process.env.PUKU_CONFIG_DIR || PUKU_HOME;
+  return path.join(dir, 'settings.json');
+}
+
+/**
+ * Read the user's settings for the swarm command.
+ *
+ * A malformed settings file is reported rather than silently treated as
+ * empty — the gate fails closed, and the user should know why.
+ */
+function readSwarmSettings() {
+  const file = swarmSettingsFile();
+  if (!exists(file)) return { settings: {}, file, missing: true };
+  const raw = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { settings: {}, file, missing: false, broken: true };
+    }
+    return { settings: parsed, file, missing: false };
+  } catch (e) {
+    return { settings: {}, file, missing: false, broken: true, error: e.message };
+  }
+}
+
+/**
+ * Write the swarm block into `settings.json`, preserving everything else.
+ */
+function writeSwarmSettings(mutator) {
+  const { settings, file } = readSwarmSettings();
+  const next = settings && typeof settings === 'object' ? { ...settings } : {};
+  next.powerpack = next.powerpack && typeof next.powerpack === 'object' ? { ...next.powerpack } : {};
+  const current =
+    next.powerpack.swarm && typeof next.powerpack.swarm === 'object'
+      ? { ...next.powerpack.swarm }
+      : {};
+  mutator(current);
+  next.powerpack.swarm = current;
+  if (exists(file)) backupFile(file);
+  writeJson(file, next);
+  return file;
+}
+
+/**
+ * `puku-powerpack swarm` — inspect and control the swarm gate.
+ *
+ * Usage:
+ *   puku-powerpack swarm status          the gate state and the reason
+ *   puku-powerpack swarm list             the team definitions on disk
+ *   puku-powerpack swarm show <team>      one team definition
+ *   puku-powerpack swarm templates        the built-in templates
+ *   puku-powerpack swarm create <team>    create a team from a template
+ *   puku-powerpack swarm enable [--full]  turn the swarm on
+ *   puku-powerpack swarm disable          turn the swarm off
+ *   puku-powerpack swarm path <team>      the on-disk paths for a team
+ */
+async function cmdSwarm(args) {
+  const swarm = await import(pathToFileURL(path.join(REPO_ROOT, 'lib', 'swarm.mjs')).href);
+
+  const flags = args.filter((a) => a.startsWith('-'));
+  const rest = args.filter((a) => !a.startsWith('-'));
+  const json = flags.includes('--json');
+
+  if (flags.includes('--help') || flags.includes('-h')) {
+    console.log('usage: puku-powerpack swarm [status|list|show|templates|create|enable|disable|path] [--json]');
+    console.log('');
+    console.log('  status           the gate state, the reason and the on-disk teams');
+    console.log('  list             the team definitions on disk');
+    console.log('  show <team>      print one team definition');
+    console.log('  templates        the built-in team templates');
+    console.log('  create <team>    create a team definition from a template');
+    console.log('  enable [--full]  turn the swarm on (--full also allows spawning)');
+    console.log('  disable          turn the swarm off');
+    console.log('  path <team>      the on-disk paths for a team');
+    console.log('');
+    console.log('  The gate is three-state: off | read-only | full.');
+    console.log('  "read-only" gives you the team tools, the mailbox and the shared');
+    console.log('  task list. "full" also lets you spawn teammates — it costs');
+    console.log('  significantly more tokens than a single agent, so it takes two');
+    console.log('  explicit acknowledgements.');
+    return;
+  }
+
+  const view = rest[0] || 'status';
+
+  // ------------------------------------------------------------- enable
+  if (view === 'enable') {
+    const full = flags.includes('--full');
+    const file = writeSwarmSettings((s) => {
+      s.enabled = true;
+      if (full) {
+        s.spawnTeammates = true;
+        s.acknowledgeTokenCost = true;
+      }
+    });
+    ok(full ? 'swarm enabled (full — spawning allowed)' : 'swarm enabled (read-only)');
+    if (!full) {
+      info('spawning a teammate also needs the token-cost acknowledgement:');
+      info('  puku-powerpack swarm enable --full');
+    }
+    info(`settings: ${file}`);
+    console.log('');
+    return;
+  }
+
+  // ------------------------------------------------------------ disable
+  if (view === 'disable') {
+    const file = writeSwarmSettings((s) => {
+      s.enabled = false;
+      s.spawnTeammates = false;
+      s.acknowledgeTokenCost = false;
+    });
+    ok('swarm disabled');
+    info(`settings: ${file}`);
+    console.log('');
+    return;
+  }
+
+  // ---------------------------------------------------------- templates
+  if (view === 'templates') {
+    const names = swarm.listTemplates();
+    if (json) {
+      console.log(
+        JSON.stringify(
+          names.map((n) => swarm.getTemplate(n)),
+          null,
+          2
+        )
+      );
+      return;
+    }
+    head('Swarm templates');
+    for (const n of names) {
+      const tpl = swarm.getTemplate(n);
+      console.log(`  ${c.cyan}${n.padEnd(12)}${c.reset} ${c.gray}${tpl.description}${c.reset}`);
+      for (const mate of tpl.teammates) {
+        const owns = mate.fileOwnership
+          ? ` ${c.yellow}[writes ${mate.fileOwnership.join(', ')}]${c.reset}`
+          : '';
+        console.log(`      ${c.gray}${mate.name}${c.reset}${owns}`);
+      }
+    }
+    console.log('');
+    info('create one with: puku-powerpack swarm create <name> <template>');
+    console.log('');
+    return;
+  }
+
+  // -------------------------------------------------------------- create
+  if (view === 'create') {
+    const name = rest[1];
+    const templateName = rest[2] || 'review';
+    if (!name) {
+      die('usage: puku-powerpack swarm create <team> [template]');
+    }
+    const tpl = swarm.getTemplate(templateName);
+    if (!tpl) {
+      bad(`unknown template: ${templateName}`);
+      info(`available: ${swarm.listTemplates().join(', ')}`);
+      process.exit(1);
+    }
+    const def = swarm.teamFromTemplate(templateName);
+    def.name = swarm.normalizeTeamName(name).name;
+
+    const v = swarm.validateSwarm(def);
+    if (!v.valid) {
+      bad('the team definition is not valid');
+      for (const e of v.errors) console.log(`      ${e}`);
+      process.exit(1);
+    }
+
+    const configDir = process.env.PUKU_CONFIG_DIR || PUKU_HOME;
+    const teamsDir = path.join(configDir, 'teams');
+    const file = path.join(teamsDir, `${def.name}.swarm.json`);
+    if (exists(file)) {
+      bad(`a team named ${def.name} already exists`);
+      info(`  ${file}`);
+      process.exit(1);
+    }
+
+    swarm.writeSwarmFile(file, JSON.stringify(def, null, 2) + '\n');
+    ok(`created the team ${def.name} (${def.teammates.length} teammates)`);
+    info(`  ${file}`);
+    const divergence = swarm.pathDivergence(def.name);
+    if (divergence.diverges) {
+      warn(
+        `the config and the mailbox directories differ in case (${divergence.configDir} vs ${divergence.mailboxDir})`
+      );
+      info('harmless on Windows, but use a lowercase name if you sync teams between machines');
+    }
+    console.log('');
+    return;
+  }
+
+  // ---------------------------------------------------------------- path
+  if (view === 'path') {
+    const name = rest[1];
+    if (!name) die('usage: puku-powerpack swarm path <team>');
+    const configDir = process.env.PUKU_CONFIG_DIR || PUKU_HOME;
+    const p = swarm.teamPaths(name, configDir);
+    if (json) {
+      console.log(JSON.stringify(p, null, 2));
+      return;
+    }
+    head(`Paths for ${name}`);
+    kv('config', p.config);
+    kv('mailbox', p.mailbox);
+    kv('tasks', p.tasks);
+    if (p.diverges) {
+      console.log('');
+      warn('the config and the mailbox directories differ in case');
+      info(`config ${p.configDir} vs mailbox ${p.mailboxDir}`);
+    }
+    console.log('');
+    return;
+  }
+
+  // ---------------------------------------------------------------- show
+  if (view === 'show') {
+    const name = rest[1];
+    if (!name) die('usage: puku-powerpack swarm show <team>');
+    const configDir = process.env.PUKU_CONFIG_DIR || PUKU_HOME;
+    const r = swarm.readSwarmFiles(path.join(configDir, 'teams'));
+    const team = r.teams.find((x) => x.name === name);
+    if (!team) {
+      bad(`no team named ${name}`);
+      info(`known teams: ${r.teams.map((x) => x.name).join(', ') || '(none)'}`);
+      process.exit(1);
+    }
+    if (json) {
+      console.log(JSON.stringify(team, null, 2));
+      return;
+    }
+    head(team.name);
+    if (team.description) console.log(`  ${c.gray}${team.description}${c.reset}`);
+    for (const mate of team.teammates || []) {
+      const owns = mate.fileOwnership
+        ? ` ${c.yellow}[writes ${mate.fileOwnership.join(', ')}]${c.reset}`
+        : '';
+      console.log(`  ${c.cyan}${mate.name}${c.reset}${owns}`);
+      console.log(`      ${c.gray}${mate.prompt}${c.reset}`);
+    }
+    console.log('');
+    return;
+  }
+
+  // ---------------------------------------------------------------- list
+  if (view === 'list') {
+    const configDir = process.env.PUKU_CONFIG_DIR || PUKU_HOME;
+    const r = swarm.readSwarmFiles(path.join(configDir, 'teams'));
+    if (json) {
+      console.log(JSON.stringify(r, null, 2));
+      return;
+    }
+    head('Swarm teams');
+    if (!r.teams.length) {
+      info('no team definitions yet');
+      info('create one with: puku-powerpack swarm create <name> <template>');
+    }
+    for (const team of r.teams) {
+      console.log(`  ${c.cyan}${team.name.padEnd(16)}${c.reset} ${c.gray}${(team.teammates || []).length} teammate(s)${c.reset}`);
+    }
+    for (const e of r.errors) warn(e);
+    console.log('');
+    return;
+  }
+
+  // -------------------------------------------------------------- status
+  const { settings, file, missing, broken } = readSwarmSettings();
+  const configDir = process.env.PUKU_CONFIG_DIR || PUKU_HOME;
+  const status = swarm.swarmStatus(settings, configDir);
+
+  if (json) {
+    console.log(JSON.stringify({ ...status, settingsFile: file }, null, 2));
+    return;
+  }
+
+  head('Swarm');
+  const stateLabel = {
+    off: `${c.gray}off${c.reset}`,
+    'read-only': `${c.yellow}read-only${c.reset}`,
+    full: `${c.green}full${c.reset}`,
+  }[status.state];
+  kv('gate', stateLabel);
+  kv('backend', status.backend);
+  kv('teammate mode', status.teammateMode);
+  kv('teams', String(status.teams.length));
+  kv('templates', String(status.templates.length));
+  console.log('');
+  console.log(`  ${c.gray}${status.reason}${c.reset}`);
+  console.log('');
+
+  if (broken) {
+    warn(`${file} is not valid JSON — the swarm is off and the file was left alone`);
+  } else if (missing) {
+    info(`no settings file yet: ${file}`);
+  }
+
+  for (const w of status.warnings) warn(w);
+
+  if (status.state === 'off') {
+    info('turn it on with: puku-powerpack swarm enable');
+  } else if (status.state === 'read-only') {
+    info('allow spawning with: puku-powerpack swarm enable --full');
+  }
+  console.log('');
+}
+
 /**
  * Delegate to the `puku-secrets` CLI.
  */
@@ -1823,6 +2140,7 @@ ${c.bold}Commands${c.reset}
   secrets           Manage the secret store (list | set | get | delete | backend | migrate)
   theme             Apply a theme preset (list | <preset> | --reset | --from <file>)
   model             Inspect the model tiers, profiles and extra models
+  swarm             Control the agent-team gate (status | list | templates | create | enable | disable)
   list              List installed packs, skills, agents, hooks
   uninstall         Restore the bundle and remove installed files
   help              This message
@@ -1854,6 +2172,7 @@ ${c.bold}In-session commands${c.reset}
   /pp secrets       List the stored secret names
   /pp theme         Apply a theme preset (or preview the palettes)
   /pp model         Show the model tiers and profiles
+  /pp swarm         Show the agent-team gate state and the available teams
   /pp where         cwd, config dir, session and integration status
   /pp tasks         Background tasks, todos and file tracking
   /pp diff          Files edited in this session
@@ -1905,6 +2224,7 @@ const COMMANDS = {
   secrets: cmdSecrets,
   theme: cmdTheme,
   model: cmdModel,
+  swarm: cmdSwarm,
   list: cmdList,
   uninstall: cmdUninstall,
   help: cmdHelp,

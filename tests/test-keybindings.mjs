@@ -225,10 +225,21 @@ await t('the flag defaults to false in a pristine bundle', () => {
   fs.writeFileSync(dest, REAL_BUNDLE ? fs.readFileSync(REAL_BUNDLE) : syntheticBundle());
 
   // Strip the patch from the installed bundle to recover pristine semantics.
+  //
+  // The exact replacement text has changed shape over the life of the
+  // patch, so an exact-string `replace` silently does nothing when the
+  // installed bundle carries a different revision — and the assertion then
+  // fails for a reason that has nothing to do with the flag. Match the
+  // SHAPE instead: find the `function eP(){...}` body, and the toolkit's
+  // own declaration, and rewrite both.
   const src = fs.readFileSync(dest, 'utf8');
-  const pristine = src.replace(
-    'function eP(){return on("puku_keybinding_customization_release",!0)}/*puku_powerpack_keybinding_flag_v1*/;var puku_powerpack_keybinding_enabled=!0;',
+  let pristine = src.replace(
+    /function eP\(\)\{[^}]*puku_keybinding_customization_release[^}]*\}/,
     'function eP(){return on("puku_keybinding_customization_release",!1)}'
+  );
+  pristine = pristine.replace(
+    /\/\*puku_powerpack_keybinding_flag_v1\*\/;var puku_powerpack_keybinding_enabled=!0;/,
+    ''
   );
 
   assert(

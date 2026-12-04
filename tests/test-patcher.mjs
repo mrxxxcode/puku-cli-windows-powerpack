@@ -66,6 +66,17 @@ const MODEL_PATCH = (
 ).default;
 const MODEL_ANCHORS = MODEL_PATCH.anchors;
 
+// The swarm patches publish their anchors: the upstream gate's opening
+// line, and the spawn guard in the Agent tool.
+const SWARM_TEAMS_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '97-swarm-teams.mjs')).href)
+).default;
+const SWARM_SPAWN_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '98-swarm-spawn.mjs')).href)
+).default;
+const SWARM_TEAMS_ANCHOR = SWARM_TEAMS_PATCH.anchors[0];
+const SWARM_SPAWN_ANCHOR = SWARM_SPAWN_PATCH.anchors[0];
+
 let passed = 0;
 let failed = 0;
 const failures = [];
@@ -269,6 +280,32 @@ function syntheticBundle() {
     MODEL_ANCHORS[2],
     MODEL_ANCHORS[4],
     MODEL_ANCHORS[3] + ',wsn=[];',
+    '',
+    // ── The swarm patches ─────────────────────────────────────────────────
+    //
+    // Two anchors:
+    //
+    //   1. The upstream gate's opening line — `no()`. The patch replaces
+    //      it, so the fixture supplies the whole function and the patch
+    //      rewrites its first statement.
+    //   2. The spawn guard in the Agent tool —
+    //      `if(i&&!no())throw Error("Agent Teams is not yet available on
+    //      your plan.");`. It lives inside a larger expression, so the
+    //      fixture gives it a function scope.
+    //
+    // The gate function must be able to call `Ke`, `IHi` and `on`, so the
+    // fixture declares them. They are never called — the patch replaces
+    // the opening — but the bundle must still PARSE.
+    'function Ke(e){return e===!0||/^(1|true|yes|on)$/i.test(String(e).trim())}',
+    'function IHi(){return false}',
+    SWARM_TEAMS_ANCHOR +
+      'if(!Ke(process.env.PUKU_CLI_EXPERIMENTAL_AGENT_TEAMS)&&!IHi())return!1;' +
+      'if(!on("puku_amber_flint",!0))return!1;return!0}',
+    'function on(e,t){return t}',
+    'function pukuPpAgent(e,i){',
+    '  ' + SWARM_SPAWN_ANCHOR,
+    '  return i',
+    '}',
     '',
   ].join('\n');
 }
