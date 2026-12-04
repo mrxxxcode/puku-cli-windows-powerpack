@@ -1,7 +1,7 @@
 {
   "name": "puku-cli-windows-powerpack",
-  "version": "1.0.0",
-  "description": "Powerful, upgrade-safe customization toolkit for puku-cli on Windows — /mode patching, mouse-click chat composer, Windows-aware hooks, skills, agents, and one-command install.",
+  "version": "1.3.0",
+  "description": "Powerful, upgrade-safe customization toolkit for puku-cli on Windows — /mode patching, godmode, mouse-click chat composer, drag-and-drop files, colorized replay browser, Windows-aware hooks, skills, agents, and one-command install.",
   "type": "module",
   "license": "MIT",
   "author": "mrxxxcode",
@@ -24,29 +24,45 @@
     "mouse",
     "dotfiles",
     "permissions",
-    "autopilot"
+    "autopilot",
+    "godmode",
+    "drag-and-drop",
+    "replay"
   ],
   "bin": {
     "puku-powerpack": "bin/puku-powerpack.mjs",
     "puku-mode": "bin/puku-mode.mjs",
-    "puku-mouse": "bin/puku-mouse.mjs"
+    "puku-mouse": "bin/puku-mouse.mjs",
+    "puku-hosts": "bin/puku-hosts.mjs",
+    "puku-secrets": "bin/puku-secrets.mjs"
   },
   "files": [
     "bin/",
+    "lib/",
     "patch/",
     "templates/",
     "doctor/",
     "docs/",
+    "tools/",
     "install.sh",
     "install.ps1"
   ],
   "scripts": {
     "test": "bash tests/run-all.sh",
     "test:patcher": "node tests/test-patcher.mjs",
+    "test:patcher-hardening": "node tests/test-patcher-hardening.mjs",
+    "test:replay": "node tests/test-replay.mjs",
     "test:keybindings": "node tests/test-keybindings.mjs",
     "test:settings": "node tests/test-settings.mjs",
     "test:hooks": "node tests/test-hooks.mjs",
     "test:fix-path": "node tests/test-fix-path.mjs",
+    "test:godmode": "node tests/test-godmode-availability.mjs",
+    "test:hosts": "node tests/test-hosts.mjs",
+    "test:credentials": "node tests/test-credentials.mjs",
+    "test:dragdrop": "node tests/test-dragdrop.mjs",
+    "test:clipboard": "node tests/test-clipboard.mjs",
+    "test:themes": "node tests/test-themes.mjs",
+    "test:model-profiles": "node tests/test-model-profiles.mjs",
     "doctor": "node doctor/check.mjs",
     "status": "node bin/puku-powerpack.mjs status"
   },

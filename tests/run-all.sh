@@ -13,10 +13,22 @@ ROOT="$(cd "$HERE/.." && pwd)"
 
 SUITES=(
   "test-patcher.mjs"
+  "test-patcher-hardening.mjs"
   "test-keybindings.mjs"
+  "test-replay.mjs"
   "test-settings.mjs"
   "test-hooks.mjs"
   "test-fix-path.mjs"
+  "test-srtwin.mjs"
+  "test-pp-extras.mjs"
+  "test-sandbox-deps.mjs"
+  "test-godmode-availability.mjs"
+  "test-hosts.mjs"
+  "test-credentials.mjs"
+  "test-dragdrop.mjs"
+  "test-clipboard.mjs"
+  "test-themes.mjs"
+  "test-model-profiles.mjs"
 )
 
 FAILED=0
@@ -95,6 +107,32 @@ if [ -f "$ROOT/bin/puku-mouse.mjs" ]; then
   fi
 else
   echo "  MISSING  bin/puku-mouse.mjs"
+  FAILED=$((FAILED + 1))
+fi
+
+if [ -f "$ROOT/bin/puku-hosts.mjs" ]; then
+  if node "$ROOT/bin/puku-hosts.mjs" list >/dev/null 2>&1; then
+    echo "  \x1b[32m✓\x1b[0m puku-hosts list"
+    PASSED=$((PASSED + 1))
+  else
+    echo "  \x1b[31m✗\x1b[0m puku-hosts list"
+    FAILED=$((FAILED + 1))
+  fi
+else
+  echo "  MISSING  bin/puku-hosts.mjs"
+  FAILED=$((FAILED + 1))
+fi
+
+if [ -f "$ROOT/bin/puku-secrets.mjs" ]; then
+  if node "$ROOT/bin/puku-secrets.mjs" list >/dev/null 2>&1; then
+    echo "  \x1b[32m✓\x1b[0m puku-secrets list"
+    PASSED=$((PASSED + 1))
+  else
+    echo "  \x1b[31m✗\x1b[0m puku-secrets list"
+    FAILED=$((FAILED + 1))
+  fi
+else
+  echo "  MISSING  bin/puku-secrets.mjs"
   FAILED=$((FAILED + 1))
 fi
 

@@ -5,11 +5,14 @@
 **A power-user toolkit for [puku-cli](https://puku.sh) on Windows.**
 
 Slash commands · Mouse-click chat composer · Windows-aware hooks ·
-Auto-fixed PATH · Permission packs · Skills · Agents · Keybindings
+Auto-fixed PATH · Permission packs · Skills · Agents · Keybindings ·
+Godmode · Drag-and-drop files · Clipboard & right-click · Colorized
+replay browser · Theme presets · Model tiers · Host manager · Encrypted
+credential store
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-blue.svg)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen.svg)](tests/run-all.sh)
+[![Tests](https://img.shields.io/badge/tests-24%20suites%20passing-brightgreen.svg)](tests/run-all.sh)
 [![Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)](docs/WINDOWS.md)
 
 </div>
@@ -70,6 +73,264 @@ The Powerpack fixes that automatically, then adds a lot more.
   agents          3 installed
   bundle patches  3 applied
 ```
+
+### 1a. 🧾 The permission explainer — because `dontAsk` does not do what its name says
+
+The single most common puku-cli misunderstanding is what `dontAsk` actually
+does. It does **not** mean *"don't ask me about the safe stuff"*. It means:
+
+> **Never prompt. Anything that does not match an allow rule is DENIED.**
+
+The upstream mode picker even says *"auto-approve safe actions, ask for the
+rest"* — which is wrong. There is no "ask for the rest" branch. A call that
+matches neither an allow rule nor a deny rule is simply refused, with no
+question shown. That is why `dontAsk` "still asks yes/no" in some cases (it
+is falling through to `default`) and why it silently refuses others.
+
+Two commands make the rules visible:
+
+```
+> puku-powerpack permissions
+
+  Mode
+  permissions.defaultMode dontAsk
+    never prompts — unmatched calls are DENIED
+
+  Rules
+  allow                38
+  deny                 18
+  ask                  5
+
+  How dontAsk evaluates a call
+
+  1. the call matches a DENY rule  ->  refused
+  2. the call matches an ALLOW rule ->  run
+  3. the call matches neither      ->  refused (no prompt is shown)
+```
+
+```
+> /pp why
+
+  Why you are seeing dontAsk
+
+  Mode
+  - current: `dontAsk` — Don't Ask — never prompts; unmatched calls are denied
+  - godmode available: no (launch without --god-mode / --allow-god-mode)
+  - autopilot available: yes
+
+  Gates in settings
+  - `permissions.defaultMode`: `dontAsk`
+
+  Allow / deny rules
+  - allow rules: 38
+  - deny rules: 18
+  ...
+```
+
+Both read the **persisted** `settings.json`, not the in-memory object the CLI
+happens to hold — the latter does not carry the `permissions` sub-tree, so a
+report built from it would show "0 allow rules" on a configuration that has
+dozens.
+
+**The fix for "my commands are being denied":** either add an allow rule, or
+use `default` mode when you actually want a prompt. `dontAsk` will never
+give you one.
+
+### 1b. 🚀 Godmode — the Shift+Tab ladder that actually works
+
+Upstream puku-cli's permission cycle has two dead ends that make godmode
+unreachable on a normal account:
+
+- `dontAsk` is never a cycle target, so you can never *land* on it
+- `bypassPermissions` is gated behind `isBypassPermissionsModeAvailable`,
+  which is only `true` when the CLI is launched with `--god-mode`
+
+The Powerpack patches the cycle function so **every rung is reachable**:
+
+```
+default → acceptEdits → plan → dontAsk → bypassPermissions (godmode) → auto (autopilot)
+```
+
+Two launchers, so you choose *when* godmode is available:
+
+| Launcher | Behaviour |
+|---|---|
+| `puku-godmode` | Godmode **available** — one Shift+Tab away, never auto-engaged |
+| `puku-god` | Godmode **ON** from the very first prompt |
+
+Godmode removes *approval prompts*. It does **not** remove the safety net —
+the destructive-command `deny` list (`rm -rf`, force-push, `format`, `diskpart`)
+and the `pre-bash-guard.sh` hook still fire in every mode.
+
+> The upstream `--allow-god-mode` flag is what makes this possible. The
+> Powerpack uses it as-is and adds the cycle patch so the flag is actually
+> reachable with Shift+Tab.
+
+### 1c. 📂 Drag-and-drop files straight into the prompt
+
+Drag `README.md` from Explorer into Windows Terminal / Ghostty and you get a
+file chip, not a quoted path:
+
+```
+> drop README.md in
+  @README.md █
+```
+
+The drop handler converts the terminal's quoted absolute path into the same
+`@relative/path` mention form the IDE `@`-mention pipeline already uses, so
+the file renders as a chip and is read through the normal file pipeline.
+
+- Multi-file drops and **directory** drops fall back to plain text
+- Large pastes are untouched (the existing size guard still applies)
+- Escape hatch: `PUKU_POWERPACK_DRAGDROP=off`
+
+### 1d. 🕘 Colorized replay browser
+
+Your prompt history, grouped by category, with timestamps — in the style of
+Ghostty / MobaXterm:
+
+```
+  ▌ REPLAY                                    34 entries · C:\Users\you
+
+  ── SLASH COMMANDS ─────────────────────────── 6 ──────────────
+   20:14   /mode godmode
+   20:02   /pp doctor
+
+  ── SHELL ─────────────────────────────────── 12 ──────────────
+   19:48   git status --short
+   19:41   npm run build
+
+  ── PROMPTS ────────────────────────────────── 16 ──────────────
+   19:33   why is the sandbox failing on Windows?
+
+  ↑↓ navigate · enter replay · / filter · esc close
+```
+
+- **↑↓** navigate · **Enter** replays the entry into the prompt
+- **`/replay npm`** filters live
+- Categories: slash commands, shell, edits, paths/files, questions, prompts
+- Uses only the **89 theme tokens** — no hardcoded RGB — so it follows
+  `/theme` light/dark automatically
+- History comes from `~/.puku-cli/history.jsonl`
+
+### 1e. 📋 Clipboard & right-click
+
+Upstream, right-click is **discarded** — the mouse handler returns early on
+anything that is not the left button, so a right-click does nothing at all.
+The Powerpack turns it into a paste:
+
+| Key | Action |
+|---|---|
+| **Ctrl+Shift+V** | Paste the system clipboard into the composer |
+| **Alt+V** | Paste (for terminals that reserve Alt+Shift) |
+| **Ctrl+Shift+C** | Copy the composer buffer to the clipboard |
+| **Right-click** | Paste the system clipboard into the composer |
+
+- The clipboard is read with `Get-Clipboard -Raw` on Windows, behind a
+  **3-second timeout** so a hung PowerShell cannot freeze the composer
+- Pasted text is normalised: CRLF → LF, tabs → four spaces, and **trailing
+  newlines are stripped** so a paste can never auto-submit the prompt
+- OSC 52 encode/decode is in `lib/clipboard.mjs` for terminals where the
+  clipboard lives on the other side of an SSH connection
+- Escape hatches: `PUKU_POWERPACK_CLIPBOARD=off`, `PUKU_POWERPACK_RIGHTCLICK=off`
+
+→ [`docs/CLIPBOARD.md`](docs/CLIPBOARD.md)
+
+### 1f. 🎨 Theme presets
+
+Colour the UI by *what kind of content it is*, and install palettes taken
+from the terminal emulators you already use.
+
+```powershell
+puku-powerpack theme list              # the presets
+puku-powerpack theme pp-ghostty-dark   # apply one
+puku-powerpack theme --from <file>     # read a Ghostty / MobaXterm palette
+puku-powerpack theme --reset           # back to the upstream theme
+```
+
+- Presets: **Ghostty** (dark/light), **MobaXterm** (dark/light), **Solarized**
+- Reads your own `~/.config/ghostty/config` or `MobaXterm.ini` if you have one
+- Colours are always **semantic tokens** — never raw RGB — so a preset composes
+  with everything else
+- A **colourblind transform** can be layered on top of any preset
+  (deuteranopia / protanopia / tritanopia)
+
+→ [`docs/THEMES.md`](docs/THEMES.md)
+
+### 1g. 🤖 Model tiers & profiles
+
+Four models are already registered in the puku-cli bundle but are **not on the
+public model list**, so `/model gpt-5.4` is rejected upstream. The Powerpack
+adds them — plus five guardrail tiers and named per-task profiles.
+
+```powershell
+puku-powerpack model extras             # the extra models
+puku-powerpack model tiers              # the guardrail tiers
+puku-powerpack model profiles           # the per-task profiles
+```
+
+| Tier | For |
+|---|---|
+| `pp-free` | the cheapest model — trivial questions |
+| `pp-standard` | the everyday workhorse |
+| `pp-fast` | tool loops, bulk edits |
+| `pp-pro` | the hard reasoning passes |
+| `pp-max` | everything, including the experimental models |
+
+- Off unless you opt in: `PUKU_POWERPACK_MODELS=on puku-cli`
+- Per-project overrides live in `.puku-cli/settings.local.json`
+- The upstream tiers are **not** modified
+
+→ [`docs/MODELS.md`](docs/MODELS.md)
+
+### 1h. 🖥️ Remote host manager
+
+```powershell
+puku-hosts list
+puku-hosts add prod 10.0.0.5 user=deploy port=2222
+puku-hosts exec prod -- systemctl status nginx
+puku-hosts put prod .\local.txt /var/tmp/remote.txt
+puku-hosts status
+```
+
+- Hosts come from **two** sources: the managed table at
+  `~/.puku-cli/hosts.json` and every `Host` alias in `~/.ssh/config`
+- Destructive commands are refused **locally**, before anything is sent over
+  the wire, using the same deny list as the bash guard hook
+- SSH always runs with `BatchMode=yes`, so an automated run can never hang
+  on a password prompt
+- The dashboard probes with a **TCP connect** — no SSH handshake, no
+  authentication, no command execution
+
+→ [`docs/HOSTS.md`](docs/HOSTS.md)
+
+### 1i. 🔐 Encrypted credential store
+
+Store API keys where Windows protects them, instead of in a plaintext file
+next to your config.
+
+```powershell
+puku-secrets backend dpapi                # choose a backend
+puku-secrets set GITHUB_TOKEN ghp_...
+puku-secrets list                         # the NAMES, never the values
+puku-secrets migrate windows-credential   # copy everything into a secure store
+puku-secrets doctor                       # check your exposure
+```
+
+| Backend | Where it lives | Who can read it |
+|---|---|---|
+| `windows-credential` | Windows Credential Manager | your Windows account |
+| `dpapi` | `~/.puku-cli/.credentials.dpapi.json` | your Windows account |
+| `plaintext` | `~/.puku-cli/.credentials.json` | anyone with disk access |
+
+- No native dependency: the Windows backend talks to `CredentialManagement`
+  through PowerShell; the DPAPI backend uses `ProtectedData`
+- A secret value is **never** written to the console, a log file, the audit
+  trail, or an error message
+- `doctor` inspects the config directory's Windows DACL for `Everyone` /
+  `Users` read access
+
+→ [`docs/SECRETS.md`](docs/SECRETS.md)
 
 ### 2. 🖱️ Click-to-focus chat composer
 
@@ -216,7 +477,8 @@ This is the most important design decision in the toolkit.
 │                                                                 │
 │   PATCH LAYER           re-applied automatically after upgrades  │
 │   ────────────          /mode + /pp · click-to-focus             │
-│                        keybinding flag                           │
+│                        keybinding flag · godmode cycle           │
+│                        drag-and-drop · /replay browser           │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -231,6 +493,9 @@ This is the most important design decision in the toolkit.
 | Keybindings (enabled) | **patch** | ⚠️ re-applied | patch skipped, flag stays off |
 | `/mode` & `/pp` | **patch** | ⚠️ re-applied | patch skipped, command absent |
 | Click-to-focus | **patch** | ⚠️ re-applied | patch skipped, clicks inert |
+| Godmode cycle | **patch** | ⚠️ re-applied | patch skipped, ladder stops at `plan` |
+| Drag-and-drop | **patch** | ⚠️ re-applied | patch skipped, drops insert raw text |
+| `/replay` browser | **patch** | ⚠️ re-applied | patch skipped, command absent |
 | PATH fix | config | ✅ yes | none |
 
 Every patch:
@@ -250,18 +515,43 @@ Every patch:
 puku-powerpack init            # install config into ~/.puku-cli
 puku-powerpack status          # show everything at a glance
 puku-powerpack doctor          # diagnose problems
+puku-powerpack permissions     # explain the permission rules and how they evaluate
+puku-powerpack permissions --verbose   # list every allow / deny / ask rule
+puku-powerpack sandbox         # sandbox state + the puku-win path
+puku-powerpack sandbox --repair  # write the resolved puku-win path into settings.json
+puku-powerpack features        # which powerpack features are patched in
+puku-powerpack launchers       # check the puku-godmode / puku-replay shims
+puku-powerpack launchers --install
 puku-powerpack patch           # apply / re-apply the bundle patches
 puku-powerpack patch --check   # show what is applied, change nothing
 puku-powerpack patch --restore # restore the pristine bundle
 puku-powerpack apply <pack>    # apply a permission pack
 puku-powerpack list            # list packs, skills, agents, hooks
 puku-powerpack fix-path        # repair the Windows user PATH
+puku-powerpack theme list      # the theme presets
+puku-powerpack theme <preset>  # apply one
+puku-powerpack theme --reset   # back to the upstream theme
+puku-powerpack model           # the model tiers, profiles and extra models
+puku-powerpack hosts list      # the remote hosts
+puku-powerpack secrets list    # the stored secret NAMES
 puku-powerpack uninstall       # restore everything to pristine
 
 puku-mode list                 # show the mode table
 puku-mode status --json        # machine-readable status
 puku-mouse status              # mouse state
 puku-mouse on | off | clicks-only
+puku-hosts list                # the remote hosts
+puku-hosts status              # the reachability dashboard
+puku-secrets backend           # the credential backend
+puku-secrets doctor            # check the secret store's exposure
+```
+
+Launcher shims (installed into `%APPDATA%\npm`):
+
+```
+puku-godmode                    # puku-cli with godmode available, not active
+puku-god                        # puku-cli with godmode ON from the first prompt
+puku-replay                     # puku-cli, then type /replay
 ```
 
 Inside puku-cli:
@@ -270,8 +560,22 @@ Inside puku-cli:
 /mode              # interactive mode picker
 /mode plan         # switch directly
 /pp doctor         # in-session diagnostics
+/pp godmode        # is godmode available? how do I reach it?
+/pp sandbox        # sandbox state + the UAC-elevation requirement
+/pp dragdrop       # drag-and-drop status / on / off
+/pp replay         # replay browser status
+/pp theme          # list / apply a theme preset
+/pp model          # the model tiers and profiles
+/pp hosts          # the configured remote hosts
+/pp secrets        # the stored secret names
 /pp mouse on       # toggle mouse tracking live
 /pp keybindings    # keybinding state
+/pp where          # cwd, config dir, session and integration status
+/pp tasks          # background tasks, todos and file tracking
+/pp diff           # files edited in this session
+/pp why            # why the current permission mode behaves as it does
+/replay            # open the colorized replay browser
+/replay npm        # open it, filtered to "npm"
 ```
 
 ---
@@ -286,20 +590,38 @@ bash tests/run-all.sh
   puku-powerpack test suite
   root: /path/to/puku-cli-windows-powerpack
 
-  --- test-patcher.mjs         22 passed, 0 failed
-  --- test-keybindings.mjs     13 passed, 0 failed
-  --- test-settings.mjs        23 passed, 0 failed
-  --- test-hooks.mjs           28 passed, 0 failed
-  --- test-fix-path.mjs        18 passed, 0 failed
-  --- test-fresh-install.sh    20 passed, 0 failed
-  --- smoke (bin)               4 passed
+  --- test-patcher.mjs             22 passed, 0 failed
+  --- test-patcher-hardening.mjs   29 passed, 0 failed
+  --- test-keybindings.mjs         13 passed, 0 failed
+  --- test-replay.mjs              34 passed, 0 failed
+  --- test-settings.mjs            23 passed, 0 failed
+  --- test-hooks.mjs               28 passed, 0 failed
+  --- test-fix-path.mjs            22 passed, 0 failed
+  --- test-srtwin.mjs              13 passed, 0 failed
+  --- test-pp-extras.mjs           14 passed, 0 failed
+  --- test-sandbox-deps.mjs        15 passed, 0 failed
+  --- test-godmode-availability.mjs 19 passed, 0 failed
+  --- test-hosts.mjs               50 passed, 0 failed
+  --- test-credentials.mjs         46 passed, 0 failed
+  --- test-dragdrop.mjs            44 passed, 0 failed
+  --- test-clipboard.mjs           49 passed, 0 failed
+  --- test-themes.mjs              56 passed, 0 failed
+  --- test-model-profiles.mjs      80 passed, 0 failed
+  --- test-fresh-install.sh        20 passed, 0 failed
+  --- smoke (bin)                   6 passed
 
-  all 10 suites passed
+  all 24 suites passed
 ```
 
 The patcher tests never touch your live bundle — they work on copies and
 synthetic fixtures, including a deliberately broken anchor to prove the
 patcher **refuses** rather than corrupts.
+
+The **hardening suite** is the one that proves the patcher cannot lie: it
+checks that a syntax error never reaches the live bundle, that a locked
+file is retried rather than fatal, that a restore refuses a corrupt backup,
+that a skipped patch is a non-zero exit, and that two patches competing
+for the same anchor are reported.
 
 The **fresh-install suite** is the one that proves the toolkit's promise: it
 installs into a throwaway sandbox home, then verifies the config lands, the
@@ -318,24 +640,51 @@ puku-cli-windows-powerpack/
 │   ├── puku-powerpack.mjs       the main CLI
 │   ├── puku-mode.mjs            mode switcher
 │   ├── puku-mouse.mjs           mouse helper
+│   ├── puku-hosts.mjs           the remote host manager
+│   ├── puku-secrets.mjs         the credential manager
 │   └── fix-path.mjs             the Windows PATH fixer
 ├── patch/
-│   ├── patcher.mjs              idempotent, syntax-gated patcher
+│   ├── patcher.mjs              atomic, verified, syntax-gated patcher
 │   └── patches/
 │       ├── 10-mode-command.mjs  /mode and /pp
 │       ├── 20-click-to-focus.mjs
-│       └── 30-keybinding-flag.mjs
+│       ├── 30-keybinding-flag.mjs
+│       ├── 40-godmode-cycle.mjs godmode in the Shift+Tab cycle
+│       ├── 50-drag-drop.mjs     drag-and-drop file attachment
+│       ├── 60-replay-browser.mjs /replay colorized history browser
+│       ├── 70-sandbox-deps.mjs  /sandbox panel reads the persisted path
+│       ├── 75-windows-sandbox.mjs  the Bash tool is actually sandboxed
+│       ├── 80-godmode-availability.mjs  godmode without --allow-god-mode
+│       ├── 90-clipboard-rightclick.mjs clipboard + right-click paste
+│       ├── 95-theme-presets.mjs  Ghostty / MobaXterm / Solarized presets
+│       └── 96-model-profiles.mjs extra models, pp-* tiers, profiles
+├── lib/                         pure, testable modules
+│   ├── srtwin.mjs               resolves the vendored puku-win.exe (read-only)
+│   ├── clipboard.mjs            clipboard read/write + OSC 52
+│   ├── dragdrop.mjs             terminal file-drop detection
+│   ├── themes.mjs               palette parsing + theme presets
+│   ├── models.mjs               model tiers + per-task profiles
+│   ├── hosts.mjs                ssh config parsing + host management
+│   └── credentials.mjs          three backends, no secret ever logged
 ├── templates/                   copied into ~/.puku-cli
 │   ├── settings.user.json
 │   ├── keybindings.json
 │   ├── hooks/  skills/  agents/  packs/
+├── tools/                       developer helpers for authoring patches
 ├── doctor/check.mjs             diagnostics
-├── tests/                       128 tests
+├── tests/                       24 suites
 └── docs/
     ├── FEATURES.md              every feature, copy-paste ready
     ├── WINDOWS.md               the Windows pitfall compendium
     ├── MOUSE.md                 mouse setup + troubleshooting
-    └── KEYBINDINGS.md           schema, chords, reserved keys
+    ├── KEYBINDINGS.md           schema, chords, reserved keys
+    ├── GODMODE.md               godmode, the mode ladder, sandbox notes
+    ├── REPLAY.md                the replay browser + drag-and-drop
+    ├── CLIPBOARD.md             clipboard, right-click, OSC 52
+    ├── THEMES.md                theme presets + colourblind mode
+    ├── MODELS.md                model tiers + per-task profiles
+    ├── HOSTS.md                 the remote host manager
+    └── SECRETS.md               the credential store
 ```
 
 ---
@@ -344,28 +693,79 @@ puku-cli-windows-powerpack/
 
 The toolkit is designed to grow without breaking.
 
-**Shipped (v1.1.0)**
+**Shipped (v1.3.0)**
 
+- [x] **Godmode is reachable from Shift+Tab.** The root cause was upstream:
+      `isBypassPermissionsModeAvailable` returned `true` *only* when
+      `--allow-god-mode` was passed, so the ladder's `bypassPermissions`
+      rung was always skipped. The powerpack now honours its own
+      "godmode available" setting, and the `disable` semantics
+      (`disableBypassPermissionsMode === "disable"`, the
+      `puku_disable_bypass_permissions_mode` flag) are untouched.
+- [x] **The patcher can no longer report success while failing.** It now
+      writes atomically (tmp → fsync → syntax-check → rename → md5
+      verify), verifies the restored bundle against the pristine md5,
+      retries on `EBUSY`/`EPERM`, refuses overlapping anchors, resolves
+      patch dependencies, and **exits non-zero on a skipped patch**.
+- [x] **`status` and `doctor` surface `stale`** — after `npm update`
+      overwrites the bundle, the marker still lists patches the bundle no
+      longer has. That is now reported loudly instead of hidden.
+- [x] **`puku-god.cmd` actually exists** — it was advertised in six
+      places and never created.
+- [x] **Clipboard** — right-click pastes, `Ctrl+Shift+V` / `Alt+V` paste
+      as literal text, `Ctrl+Shift+C` copies the composer buffer, and
+      OSC 52 is supported for SSH sessions.
+- [x] **Theme presets** — Ghostty and MobaXterm palettes parsed from
+      their own config files, plus five shipped presets, a content-kind →
+      token colour map, a colourblind mode, per-project overrides and a
+      preview gallery.
+- [x] **Model tiers and profiles** — five `pp-*` guardrail tiers expose
+      the models already in the bundle but absent from the public list,
+      with per-task profiles and per-project model overrides.
+- [x] **Remote host manager** — `~/.ssh/config` parsing, a managed host
+      table, remote command execution, file transfer, a reachability
+      dashboard and a local destructive-command guard.
+- [x] **Encrypted credential store** — Windows Credential Manager and
+      DPAPI backends, selectable, with the plaintext file kept only as a
+      fallback.
 - [x] `/mode` + `/pp` slash commands
 - [x] Click-to-focus chat composer
 - [x] Keybinding customization enabled — and **self-verifying** (a test proves
       the feature flag reaches all five of its consumers)
+- [x] **Godmode** in the Shift+Tab cycle — every rung reachable, with
+      `puku-godmode` / `puku-god` launchers
+- [x] **Drag-and-drop files** into the prompt as `@mention` chips
+- [x] **`/replay`** — colorized, category-grouped history browser
 - [x] Windows PATH auto-fix
 - [x] 5 Windows-aware hooks
 - [x] 5 skills, 3 agents, 3 permission packs
-- [x] 128 passing tests across 10 suites
+- [x] **Windows sandbox path fixed** — `sandbox.windows.srtWin.path` is
+      resolved dynamically and written into `settings.json`, so the
+      `/sandbox` Dependencies panel stops reporting
+      *"no puku-win path configured"*
+- [x] **`/sandbox` panel false negative fixed** — the panel read the
+      *runtime-resolved* sandbox config, which is empty while the sandbox is
+      disabled, so it reported a missing path that was configured all along.
+      It now falls back to the persisted `settings.json`
+- [x] **Permission explainer** — `puku-powerpack permissions` and `/pp why`
+      say exactly how `dontAsk` evaluates a call, because `dontAsk` **denies**
+      anything that does not match an allow rule; it never prompts
+- [x] Session inspectors — `/pp where`, `/pp tasks`, `/pp diff`
+- [x] Per-patch implementation validation — the patcher checks each patch's
+      own code before splicing it, and names the file when it is wrong
+- [x] 700+ passing tests across 24 suites
 - [x] Audit log, doctor, status, restore
 - [x] A repo-hygiene test that fails if any file hardcodes a local path
 
-**Next (v1.2)**
+**Next (v1.4)**
 
 - [ ] Auto-update: a scheduled task that re-applies patches after
       `npm install -g @puku/puku-cli@latest`
 - [ ] A patch-registry manifest so new patches can be added without touching
       the patcher
 - [ ] More hook events wired up (`UserPromptSubmit`, `PreCompact`)
-- [ ] A `puku-powerpack themes` command for output styles
-- [ ] Windows Terminal profile snippet installer
+- [ ] A Windows Terminal profile snippet installer
+- [ ] `sftp`-based transfers for the host manager (currently `scp` only)
 
 **Ideas**
 
