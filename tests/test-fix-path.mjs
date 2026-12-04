@@ -68,6 +68,7 @@ t('the fixer module exports the expected API', () => {
     'readUserPath', 'writeUserPath', 'broadcastPathChange',
     'requiredPaths', 'npmGlobalPrefix', 'splitPath',
     'analysePath', 'fixPath', 'resolvesInFreshShell', 'writeShim',
+    'windowsHome', 'isWindowsUsablePath',
   ]) {
     assert(typeof fixer[fn] === 'function', `missing export: ${fn}`);
   }
@@ -228,6 +229,63 @@ t('fixPath reports the directories it added', () => {
         `${dir} was reported as added but is not in the PATH`
       );
     }
+  }
+});
+
+t('the fixer never proposes a POSIX path on Windows', () => {
+  // The WSL bug: under WSL, `os.homedir()` returns the LINUX home
+  // (/home/user), so `path.join(home, 'bin')` produced `/home/user/bin`.
+  // Writing that into the Windows registry PATH is worse than leaving it
+  // out — the entry is present but the Windows shell can never resolve
+  // it, so the user still gets "command not found" and the fix claims
+  // to have worked.
+  const dirs = fixer.requiredPaths();
+  for (const d of dirs) {
+    assert(
+      fixer.isWindowsUsablePath(d),
+      `requiredPaths proposes an unusable Windows path: ${d}`
+    );
+    assert(
+      !/^\/[a-z]/i.test(String(d).replace(/\\/g, '/')),
+      `requiredPaths proposes a POSIX path: ${d}`
+    );
+  }
+});
+
+t('isWindowsUsablePath rejects POSIX paths and accepts Windows paths', () => {
+  assert(!fixer.isWindowsUsablePath('/home/user/bin'), 'a POSIX path');
+  assert(!fixer.isWindowsUsablePath('/mnt/c/Users/x'), 'a WSL mount path');
+  assert(!fixer.isWindowsUsablePath(''), 'an empty path');
+  assert(!fixer.isWindowsUsablePath(null), 'a null path');
+  assert(fixer.isWindowsUsablePath('C:\\Users\\x\\bin'), 'a drive path');
+  assert(fixer.isWindowsUsablePath('C:\\Users\\x\\bin'), 'a drive path');
+  assert(fixer.isWindowsUsablePath('\\\\server\\share'), 'a UNC path');
+});
+
+t('windowsHome never returns a Linux home directory', () => {
+  const home = fixer.windowsHome();
+  assert(typeof home === 'string', 'expected a string');
+  if (!home) return; // empty is allowed when no Windows env is present
+  assert(
+    !/^\/[a-z]/i.test(home.replace(/\\/g, '/')),
+    `windowsHome returned a POSIX path: ${home}`
+  );
+  if (fixer.IS_WIN) {
+    assert(path.isAbsolute(home), `windowsHome is not absolute: ${home}`);
+  }
+});
+
+t('fixPath refuses to write unusable Windows entries', () => {
+  if (!fixer.IS_WIN) return;
+  // The guard is in place before any write happens, so a regression here
+  // would corrupt the user's registry PATH. The dry run is enough to
+  // exercise the check without touching the registry.
+  const result = fixer.fixPath({ dryRun: true });
+  for (const dir of result.added || []) {
+    assert(
+      fixer.isWindowsUsablePath(dir),
+      `the fixer would write an unusable path: ${dir}`
+    );
   }
 });
 

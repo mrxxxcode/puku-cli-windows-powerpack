@@ -73,9 +73,17 @@ const REPO_ROOT = findRepoRoot();
 // Reuse the patcher's marker logic so status/doctor/patch always agree.
 const patcher = await import(pathToFileURL(path.join(REPO_ROOT, 'patch', 'patcher.mjs')).href);
 const markerPath = patcher.markerPath;
+const inspectBundle = patcher.inspectBundle;
+const rotateBackups = patcher.rotateBackups;
+const restoreBundle = patcher.restoreBundle;
+const detectAnchorConflicts = patcher.detectAnchorConflicts;
+const SUPPORTED_BUNDLE_VERSIONS = patcher.SUPPORTED_BUNDLE_VERSIONS || [];
 
 // PATH fixing lives in its own module so the installer can reuse it.
 const pathFixer = await import(pathToFileURL(path.join(REPO_ROOT, 'bin', 'fix-path.mjs')).href);
+
+// The Windows sandbox runtime resolver (puku-win.exe). Pure module.
+const srtWin = await import(pathToFileURL(path.join(REPO_ROOT, 'lib', 'srtwin.mjs')).href);
 
 const PUKU_HOME = process.env.PUKU_HOME || path.join(os.homedir(), '.puku-cli');
 const TEMPLATES = path.join(REPO_ROOT, 'templates');
@@ -287,6 +295,45 @@ async function cmdInit(args) {
   // Preserve a user-authored defaultShell unless overridden.
   if (!flags.shell && existing.defaultShell === undefined && clean.defaultShell !== undefined) {
     merged.defaultShell = clean.defaultShell;
+  }
+
+  // -------------------------------------------------------------- sandbox
+  // The Windows sandbox needs an absolute path to `puku-win.exe`. The CLI
+  // does NOT fall back to the vendored copy on its own — it throws
+  // "puku_win_not_found" and the /sandbox Dependencies panel shows a red
+  // line. So we resolve the vendored binary HERE, at install time, and write
+  // the path into settings.json.
+  //
+  // The path is resolved dynamically (never hard-coded) so it survives an
+  // npm prefix change, a package upgrade, or a different CPU architecture.
+  if (IS_WIN) {
+    const resolved = srtWin.resolveSrtWin();
+    if (!resolved.path) {
+      warn('could not locate puku-win.exe — the Windows sandbox stays unconfigured');
+      info('this is fine: the sandbox is a hardening layer, not a requirement');
+      info('Bash keeps working with sandbox.enabled = false');
+    } else {
+      const sb = merged.sandbox && typeof merged.sandbox === 'object' ? merged.sandbox : {};
+      const win = sb.windows && typeof sb.windows === 'object' ? sb.windows : {};
+      const srt = win.srtWin && typeof win.srtWin === 'object' ? win.srtWin : {};
+
+      // Never stomp a user's explicit choice of `enabled`/`failIfUnavailable`.
+      const nextSandbox = {
+        ...sb,
+        enabled: sb.enabled === undefined ? false : sb.enabled,
+        failIfUnavailable: sb.failIfUnavailable === undefined ? false : sb.failIfUnavailable,
+        windows: { ...win, srtWin: { ...srt, path: resolved.path } },
+      };
+
+      if (JSON.stringify(merged.sandbox) !== JSON.stringify(nextSandbox)) {
+        merged.sandbox = nextSandbox;
+        changed = true;
+      }
+
+      if (srt.path && srt.path !== resolved.path) {
+        info(`sandbox.windows.srtWin.path refreshed (was: ${srt.path})`);
+      }
+    }
   }
 
   if (!exists(settingsFile)) {
@@ -541,8 +588,37 @@ function cmdPatch(args) {
   if (flags.only) argv.push('--only', flags.only);
   if (flags.json) argv.push('--json');
   if (flags.bundle) argv.push('--bundle', flags.bundle);
+  if (flags['require-all']) argv.push('--require-all');
   const res = spawnSync(process.execPath, [patcher, ...argv], { stdio: 'inherit' });
   process.exit(res.status ?? 0);
+}
+
+/**
+ * Delete old pristine backups.
+ *
+ * Each backup is a full ~9.9 MB copy of the bundle, so a user who patches
+ * often accumulates hundreds of megabytes in ~/.puku-cli/backups.
+ */
+function cmdGc(args) {
+  const flags = parseFlags(args);
+  head('puku-powerpack gc');
+  const bundle = flags.bundle || findBundle();
+  if (!bundle) {
+    warn('no puku-cli bundle found — nothing to clean');
+    return;
+  }
+  const keep = Number(flags.keep || 3);
+  if (!Number.isFinite(keep) || keep < 1) {
+    bad('--keep must be a positive number');
+    process.exit(1);
+  }
+  const res = rotateBackups(bundle, keep);
+  if (res.removed.length === 0) {
+    ok(`nothing to remove — ${res.kept} backup(s) kept`);
+  } else {
+    ok(`removed ${res.removed.length} old backup(s), kept ${res.kept}`);
+    for (const r of res.removed) info(r);
+  }
 }
 
 function cmdStatus() {
@@ -557,9 +633,31 @@ function cmdStatus() {
   kv('bundle', bundle || 'not found');
   if (bundle) {
     const marker = readJson(markerPath(bundle));
+    const state = inspectBundle(bundle);
     if (marker) {
-      kv('patched', `yes — ${(marker.applied || []).join(', ')}`);
+      // The marker records what we patched. The bundle is what we have.
+      // When they disagree -- which is what an `npm update` does -- the
+      // bundle is the truth, and saying "patched: <the marker's list>"
+      // would be a lie. Report the state that is actually true.
+      if (state.stale) {
+        kv('patched', `STALE — ${state.missing.length} patch(es) were lost`);
+        kv('lost patches', state.missing.join(', '));
+        console.log(
+          `  ${c.yellow}!${c.reset} ${c.gray}the CLI was probably upgraded, which overwrote the bundle.${c.reset}`
+        );
+        console.log(
+          `  ${c.gray}  Fix: puku-powerpack patch${c.reset}`
+        );
+      } else {
+        kv('patched', `yes — ${state.applied.join(', ') || '(none)'}`);
+      }
       kv('patched at', marker.patchedAt);
+      if (state.bundleVersion) {
+        kv('bundle version', state.bundleVersion);
+      }
+      if (state.versionSupported === false) {
+        kv('version', 'NOT verified against this bundle version — run doctor');
+      }
     } else {
       kv('patched', 'no');
     }
@@ -603,6 +701,18 @@ function cmdStatus() {
       ? 'tracking on, clicks off'
       : 'enabled';
   kv('mouse', mouse);
+
+  if (IS_WIN) {
+    const srtState = srtWin.describeSrtWin(settings);
+    kv(
+      'puku-win path',
+      srtState.state === 'ok'
+        ? srtState.path
+        : srtState.state === 'not-configured'
+          ? 'not set (run: puku-powerpack init)'
+          : `stale (file missing): ${srtState.path}`
+    );
+  }
 
   const cli = which('puku-cli');
   kv('puku-cli bin', cli || 'not on PATH');
@@ -757,10 +867,251 @@ function cmdDoctor() {
   if (!process.env.PUKU_CLI_DISABLE_MOUSE) ok('mouse tracking enabled');
   else info('mouse tracking disabled via PUKU_CLI_DISABLE_MOUSE');
 
+  // 9. Sandbox
+  const sandbox = settings?.sandbox;
+  if (sandbox?.enabled === true) {
+    const win = exists(path.join(PUKU_HOME, 'sandbox-ready'));
+    if (IS_WIN && !win) {
+      warn('sandbox.enabled is true but the Windows sandbox was never installed');
+      info('install it once from an ELEVATED terminal: puku-win.exe install');
+      info('without it every Bash call fails with "Sandbox failed to initialize."');
+      problems++;
+    } else {
+      ok('sandbox enabled');
+    }
+  } else {
+    ok('sandbox disabled (safe default — Bash works)');
+  }
+
+  // 9b. The puku-win.exe path.
+  //
+  // This is the setting that makes the /sandbox Dependencies panel green.
+  // The CLI never falls back to the vendored binary on its own — it throws
+  // "puku_win_not_found" and shows a red line until this path is set.
+  if (IS_WIN) {
+    const srtState = srtWin.describeSrtWin(settings);
+    if (srtState.state === 'ok') {
+      ok('sandbox.windows.srtWin.path is set and the binary exists');
+      kv('puku-win.exe', srtState.path);
+    } else if (srtState.state === 'not-configured') {
+      warn('sandbox.windows.srtWin.path is not set');
+      info('the /sandbox Dependencies panel will show "no puku-win path configured"');
+      const r = srtWin.resolveSrtWin();
+      if (r.path) {
+        info('the vendored binary WAS found — run: puku-powerpack init');
+        kv('would use', r.path);
+      } else {
+        info('no vendored puku-win.exe found — reinstall: npm i -g @puku/puku-cli');
+      }
+    } else {
+      bad('sandbox.windows.srtWin.path points at a file that does not exist');
+      kv('configured', srtState.path);
+      info('it is probably stale after an upgrade — run: puku-powerpack init');
+      problems++;
+    }
+  }
+
+  // 10. Powerpack features
+  const bundle2 = findBundle();
+  if (bundle2) {
+    const src = fs.readFileSync(bundle2, 'utf8');
+    const feats = [
+      ['godmode cycle', 'puku_powerpack_godmode_cycle_v1'],
+      ['drag-and-drop', 'puku_powerpack_drag_drop_v1'],
+      ['replay browser', 'puku_powerpack_replay_browser_v1'],
+      ['/pp commands', 'puku_powerpack_cmd_v1'],
+    ];
+    const missing = [];
+    for (const [label, marker] of feats) {
+      if (src.includes(marker)) ok(`feature present: ${label}`);
+      else missing.push(label);
+    }
+    if (missing.length) {
+      warn(`features not applied: ${missing.join(', ')}`);
+      info('apply them with: puku-powerpack patch');
+    }
+  }
+
   console.log('');
   if (problems === 0) ok('no problems found');
   else warn(`${problems} problem(s) found`);
   return problems;
+}
+
+// --------------------------------------------------------------- cmdFeatures
+
+/**
+ * `puku-powerpack features` — report the state of every powerpack feature
+ * and how to toggle it. Read-only; never writes anything.
+ */
+function cmdFeatures() {
+  head('puku-powerpack features');
+
+  const bundle = findBundle();
+  const src = bundle ? fs.readFileSync(bundle, 'utf8') : '';
+
+  const FEATURES = [
+    {
+      key: 'godmode',
+      label: 'Godmode in the Shift+Tab cycle',
+      marker: 'puku_powerpack_godmode_cycle_v1',
+      env: null,
+      how: 'puku-godmode   (--allow-god-mode, godmode one Shift+Tab away)\n' +
+           '       puku-god       (--god-mode, godmode active immediately)',
+      note: 'The destructive-command deny list and the pre-bash guard hook\n' +
+            '       still apply — godmode removes approval prompts, not the guards.',
+    },
+    {
+      key: 'dragdrop',
+      label: 'Drag-and-drop file support',
+      marker: 'puku_powerpack_drag_drop_v1',
+      env: 'PUKU_POWERPACK_DRAGDROP',
+      how: '/pp dragdrop on|off      (this session)\n' +
+           '       PUKU_POWERPACK_DRAGDROP=off  (environment)',
+      note: 'Dragging a file into Windows Terminal / Ghostty inserts an\n' +
+            '       @path mention instead of a raw quoted path.',
+    },
+    {
+      key: 'replay',
+      label: 'Replay browser (/replay)',
+      marker: 'puku_powerpack_replay_browser_v1',
+      env: 'PUKU_POWERPACK_REPLAY',
+      how: '/replay            (open the browser)\n' +
+           '       /replay npm      (filtered)',
+      note: 'History grouped by category with timestamps; Enter replays an\n' +
+            '       entry straight back into the prompt.',
+    },
+    {
+      key: 'pp',
+      label: '/pp command family',
+      marker: 'puku_powerpack_cmd_v1',
+      env: null,
+      how: '/pp doctor | godmode | sandbox | dragdrop | replay | mouse | keybindings',
+      note: null,
+    },
+  ];
+
+  if (!bundle) {
+    warn('could not locate the puku-cli bundle — cannot report feature state');
+    return 1;
+  }
+
+  for (const f of FEATURES) {
+    const applied = src.includes(f.marker);
+    let state = applied ? 'patched' : 'NOT PATCHED';
+    if (f.env) {
+      const v = process.env[f.env];
+      if (v === 'off') state = 'patched, disabled for this session';
+      else if (v) state = 'patched, enabled for this session';
+    }
+    if (applied) ok(`${f.label} — ${state}`);
+    else bad(`${f.label} — ${state}`);
+    if (f.how) {
+      for (const line of f.how.split('\n')) console.log(`      ${line}`);
+    }
+    if (f.note) {
+      for (const line of f.note.split('\n')) console.log(`      ${c.dim}${line}${c.reset}`);
+    }
+    console.log('');
+  }
+
+  const missing = FEATURES.filter((f) => !src.includes(f.marker));
+  if (missing.length) {
+    info('apply the missing patches with: puku-powerpack patch');
+    return 1;
+  }
+  ok('all powerpack features are present');
+  return 0;
+}
+
+// ------------------------------------------------------------- cmdLaunchers
+
+/**
+ * `puku-powerpack launchers` — show (and optionally create) the Windows
+ * launcher scripts that make the features easy to reach.
+ */
+function cmdLaunchers(args) {
+  const flags = parseFlags(args);
+  head('puku-powerpack launchers');
+
+  const npmDir = path.join(process.env.APPDATA || '', 'npm');
+  const LAUNCHERS = [
+    {
+      file: 'puku-god.cmd',
+      body: [
+        '@ECHO off',
+        'REM ---------------------------------------------------------------------------',
+        'REM puku-god.cmd - run puku-cli in god mode (bypass all permission checks).',
+        'REM',
+        'REM Requires permissions.disableBypassPermissionsMode to NOT be "disable"',
+        'REM in %USERPROFILE%\\.puku-cli\\settings.json.',
+        'REM',
+        'REM Use with care: every command runs without asking for approval.',
+        'REM ---------------------------------------------------------------------------',
+        'SETLOCAL',
+        'CALL "%~dp0puku-cli.cmd" --god-mode %*',
+        'ENDLOCAL & EXIT /B %ERRORLEVEL%',
+        '',
+      ],
+    },
+    {
+      file: 'puku-godmode.cmd',
+      body: [
+        '@ECHO off',
+        'REM ---------------------------------------------------------------------------',
+        'REM puku-godmode.cmd - run puku-cli with godmode AVAILABLE but not ACTIVE.',
+        'REM',
+        'REM Uses the upstream --allow-god-mode flag, which sets',
+        'REM isBypassPermissionsModeAvailable: true WITHOUT activating bypass mode.',
+        'REM Godmode is then one Shift+Tab away:',
+        'REM',
+        'REM     default -> acceptEdits -> plan -> dontAsk -> bypassPermissions -> auto',
+        'REM',
+        'REM This is the safe way to get godmode: you choose to enter it, and the',
+        'REM destructive-command deny list and the pre-bash guard hook still apply.',
+        'REM',
+        'REM Use puku-god.cmd instead for godmode ON from the very first prompt.',
+        'REM ---------------------------------------------------------------------------',
+        'SETLOCAL',
+        'CALL "%~dp0puku-cli.cmd" --allow-god-mode %*',
+        'ENDLOCAL & EXIT /B %ERRORLEVEL%',
+        '',
+      ],
+    },
+    {
+      file: 'puku-replay.cmd',
+      body: [
+        '@ECHO off',
+        'REM ---------------------------------------------------------------------------',
+        'REM puku-replay.cmd - open puku-cli, then type /replay for the history browser.',
+        'REM ---------------------------------------------------------------------------',
+        'SETLOCAL',
+        'CALL "%~dp0puku-cli.cmd" %*',
+        'ENDLOCAL & EXIT /B %ERRORLEVEL%',
+        '',
+      ],
+    },
+  ];
+
+  for (const l of LAUNCHERS) {
+    const target = path.join(npmDir, l.file);
+    if (exists(target)) {
+      ok(`${l.file} — installed at ${target}`);
+      continue;
+    }
+    if (flags.install) {
+      try {
+        fs.writeFileSync(target, l.body.join('\r\n'), 'utf8');
+        ok(`${l.file} — created at ${target}`);
+      } catch (e) {
+        bad(`${l.file} — could not create: ${e.message}`);
+      }
+    } else {
+      warn(`${l.file} — missing (create it with: puku-powerpack launchers --install)`);
+    }
+  }
+  console.log('');
+  return 0;
 }
 
 function cmdFixPath(args) {
@@ -815,6 +1166,218 @@ function cmdFixPath(args) {
   info('(existing windows keep the old PATH — this is a Windows limitation, not a bug)');
 }
 
+// ---------------------------------------------------------------- cmdSandbox
+
+/**
+ * `puku-powerpack sandbox` — report and repair the Windows sandbox state.
+ *
+ * The headline problem this solves: the CLI's `/sandbox` Dependencies panel
+ * shows a red "no puku-win path configured" line even though `puku-win.exe`
+ * is sitting inside the installed npm package. The CLI does not fall back to
+ * the vendored copy, so the path has to be written into settings.json.
+ *
+ *   puku-powerpack sandbox            report only
+ *   puku-powerpack sandbox --repair   write the resolved path into settings.json
+ */
+function cmdSandbox(args) {
+  const flags = parseFlags(args);
+  head('puku-powerpack sandbox');
+
+  const settingsFile = path.join(PUKU_HOME, 'settings.json');
+  const settings = readJson(settingsFile, {}) || {};
+
+  // --- state of `sandbox.enabled`
+  const enabled = settings.sandbox?.enabled === true;
+  kv('sandbox.enabled', enabled ? 'true' : 'false');
+  kv('sandbox.failIfUnavailable', settings.sandbox?.failIfUnavailable === true ? 'true' : 'false');
+
+  if (!enabled) {
+    ok('the sandbox is off — Bash works, and that is the safe default');
+  }
+
+  // --- state of the puku-win.exe path
+  console.log('');
+  console.log(`  ${c.bold}puku-win.exe${c.reset}`);
+  const state = srtWin.describeSrtWin(settings);
+
+  if (state.state === 'ok') {
+    ok('sandbox.windows.srtWin.path is set and the binary exists');
+    kv('path', state.path);
+  } else if (state.state === 'not-configured') {
+    bad('sandbox.windows.srtWin.path is NOT set');
+    info('the /sandbox Dependencies panel will show:');
+    info('  "no puku-win path configured; set windows.srtWin.path"');
+  } else {
+    bad('sandbox.windows.srtWin.path points at a file that does not exist');
+    kv('path', state.path);
+    info('it is probably stale after a puku-cli upgrade');
+  }
+
+  // --- where would we get a valid path from?
+  const resolved = srtWin.resolveSrtWin();
+  if (resolved.path) {
+    ok('the vendored runtime binary was located');
+    kv('path', resolved.path);
+    kv('source', resolved.source);
+  } else {
+    warn('no vendored puku-win.exe was found');
+    info('reinstall with: npm install -g @puku/puku-cli');
+  }
+
+  // --- repair
+  if (flags.repair) {
+    console.log('');
+    if (!resolved.path) {
+      bad('cannot repair — there is no vendored puku-win.exe to point at');
+      info('reinstall with: npm install -g @puku/puku-cli');
+      return 1;
+    }
+    const sb = settings.sandbox && typeof settings.sandbox === 'object' ? settings.sandbox : {};
+    const win = sb.windows && typeof sb.windows === 'object' ? sb.windows : {};
+    const srt = win.srtWin && typeof win.srtWin === 'object' ? win.srtWin : {};
+    const next = {
+      ...sb,
+      enabled: sb.enabled === undefined ? false : sb.enabled,
+      failIfUnavailable: sb.failIfUnavailable === undefined ? false : sb.failIfUnavailable,
+      windows: { ...win, srtWin: { ...srt, path: resolved.path } },
+    };
+    if (JSON.stringify(settings.sandbox) === JSON.stringify(next)) {
+      ok('settings.json already correct — nothing to write');
+    } else {
+      settings.sandbox = next;
+      if (exists(settingsFile)) backupFile(settingsFile);
+      fs.mkdirSync(PUKU_HOME, { recursive: true });
+      fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+      ok(`wrote sandbox.windows.srtWin.path → ${resolved.path}`);
+    }
+  } else if (state.state !== 'ok') {
+    console.log('');
+    info('to fix it: puku-powerpack sandbox --repair');
+  }
+
+  // --- the UAC story, because "sandbox fails when puku-cli is on" is the
+  //     other half of this and it is NOT fixed by setting a path.
+  console.log('');
+  console.log(`  ${c.bold}Why the sandbox fails on Windows${c.reset}`);
+  console.log('  Installing it needs ONE UAC elevation:');
+  console.log('');
+  console.log('      # from an Administrator (elevated) terminal, once:');
+  console.log(`      "${resolved.path || '<puku-win.exe path>'}" install`);
+  console.log('');
+  console.log('  Without that elevation the install fails with install_wfp_failed,');
+  console.log("  install_user_failed or install_timeout, and every Bash call then");
+  console.log("  dies with 'Sandbox failed to initialize.'");
+  console.log('');
+  info('until it is installed, leave sandbox.enabled = false');
+  console.log('');
+  return 0;
+}
+
+/**
+ * Explain the permission configuration as the CLI actually evaluates it.
+ *
+ * This is the shell-side twin of the in-app `/pp why` command, and it exists
+ * because "why is this command denied?" is the single most common question
+ * about a misconfigured puku-cli.
+ *
+ * The crucial detail it explains: `dontAsk` does NOT mean "ask nothing and
+ * wait". It means "never prompt" -- anything that does not match an allow
+ * rule is DENIED outright, with no fallback to a question. Most users
+ * configure it expecting a prompt and get a refusal instead.
+ */
+function cmdPermissions(args) {
+  const flags = parseFlags(args);
+  head('puku-powerpack permissions');
+
+  const settingsFile = path.join(PUKU_HOME, 'settings.json');
+  const settings = readJson(settingsFile, {}) || {};
+  const perms = settings.permissions || {};
+
+  const mode = perms.defaultMode || 'default';
+  const MODES = {
+    default: 'prompts for most actions',
+    plan: 'analysis only, no edits',
+    acceptEdits: 'auto-accepts file edits, still asks for Bash',
+    dontAsk: 'never prompts — unmatched calls are DENIED',
+    bypassPermissions: 'no checks at all (godmode)',
+    auto: 'fully autonomous (autopilot)',
+  };
+
+  console.log(`  ${c.bold}Mode${c.reset}`);
+  kv('permissions.defaultMode', mode);
+  console.log(`    ${c.dim}${MODES[mode] || mode}${c.reset}`);
+  console.log('');
+
+  if (perms.disableBypassPermissionsMode) {
+    warn('permissions.disableBypassPermissionsMode is set — godmode can never engage');
+  }
+  if (perms.disableAutoMode) {
+    warn('permissions.disableAutoMode is set — autopilot can never engage');
+  }
+  if (perms.skipAutoPermissionPrompt) {
+    ok('skipAutoPermissionPrompt is on — no prompt when a mode needs confirming');
+  }
+  if (perms.skipDangerousModePermissionPrompt) {
+    ok('skipDangerousModePermissionPrompt is on — no prompt for godmode');
+  }
+  console.log('');
+
+  const allow = perms.allow || [];
+  const deny = perms.deny || [];
+  const ask = perms.ask || [];
+
+  console.log(`  ${c.bold}Rules${c.reset}`);
+  kv('allow', String(allow.length));
+  kv('deny', String(deny.length));
+  kv('ask', String(ask.length));
+  console.log('');
+
+  if (mode === 'dontAsk' && allow.length) {
+    console.log(`  ${c.bold}How dontAsk evaluates a call${c.reset}`);
+    console.log('');
+    info('1. the call matches a DENY rule  ->  refused');
+    info('2. the call matches an ALLOW rule ->  run');
+    info('3. the call matches neither      ->  refused (no prompt is shown)');
+    console.log('');
+    info('Step 3 is the one that surprises people: dontAsk never falls back');
+    info('to a question. To get a prompt instead, use the default mode.');
+    console.log('');
+  }
+
+  if (flags.verbose) {
+    if (allow.length) {
+      console.log(`  ${c.bold}Allow${c.reset}`);
+      allow.forEach((r) => console.log(`    ${c.green}+${c.reset} ${r}`));
+      console.log('');
+    }
+    if (deny.length) {
+      console.log(`  ${c.bold}Deny${c.reset} ${c.dim}(applies in every mode, godmode included)${c.reset}`);
+      deny.forEach((r) => console.log(`    ${c.red}-${c.reset} ${r}`));
+      console.log('');
+    }
+    if (ask.length) {
+      console.log(`  ${c.bold}Ask${c.reset}`);
+      ask.forEach((r) => console.log(`    ${c.yellow}?${c.reset} ${r}`));
+      console.log('');
+    }
+  } else if (allow.length || deny.length) {
+    info('pass --verbose to list every rule');
+    console.log('');
+  }
+
+  // A quick sanity check on the configuration itself.
+  const bareAllow = allow.filter((r) => typeof r === 'string' && !r.includes('('));
+  const bareDeny = deny.filter((r) => typeof r === 'string' && !r.includes('('));
+  const conflicts = bareAllow.filter((a) => bareDeny.includes(a));
+  if (conflicts.length) {
+    warn(`these appear in BOTH allow and deny: ${conflicts.join(', ')}`);
+    info('the deny rule wins — the allow rule has no effect');
+    console.log('');
+  }
+
+  info('inside the app, run /pp why for the live session view');
+}
+
 function cmdList() {
   head('Installed components');
   const packs = listPacks();
@@ -841,27 +1404,329 @@ function cmdList() {
   if (exists(packDir)) console.log(fs.readdirSync(packDir).map((f) => `    ${f.replace(/\.json$/, '')}`).join('\n'));
 }
 
+/**
+ * Delegate to the `puku-hosts` CLI.
+ *
+ * The host manager lives in its own binary because it is a distinct
+ * concern with its own help text; this subcommand is a convenience alias
+ * so `puku-powerpack hosts ...` works for anyone who only installed the
+ * one command.
+ */
+function cmdHosts(args) {
+  const runner = path.join(REPO_ROOT, 'bin', 'puku-hosts.mjs');
+  const res = spawnSync(process.execPath, [runner, ...args], { stdio: 'inherit' });
+  process.exit(res.status ?? 0);
+}
+
+// -------------------------------------------------------------------- themes
+
+/**
+ * The file the bundle persists the active theme in.
+ *
+ * The bundle's own writer is `vai(e)`, which does
+ * `$t(t => ({...t, theme: e}))` against the GLOBAL config — the file the
+ * bundle reads back with `dt().theme`. We write the same file, so
+ * `/theme` in the CLI and `puku-powerpack theme` in the shell always
+ * agree.
+ */
+function globalConfigPath() {
+  return path.join(PUKU_HOME, 'puku-cli.json');
+}
+
+/**
+ * `puku-powerpack theme` — apply a theme preset.
+ *
+ * Usage:
+ *   puku-powerpack theme                 list the presets
+ *   puku-powerpack theme <preset>        apply one
+ *   puku-powerpack theme --reset         back to the upstream theme
+ *   puku-powerpack theme --from <file>   build a scheme from a palette file
+ */
+async function cmdTheme(args) {
+  const themes = await import(pathToFileURL(path.join(REPO_ROOT, 'lib', 'themes.mjs')).href);
+
+  const flags = args.filter((a) => a.startsWith('-'));
+  const rest = args.filter((a) => !a.startsWith('-'));
+
+  if (flags.includes('--help') || flags.includes('-h')) {
+    console.log('usage: puku-powerpack theme [<preset>] [--reset] [--from <file>] [--json]');
+    console.log('');
+    console.log('  <preset>   apply a theme preset (see `puku-powerpack theme list`)');
+    console.log('  --reset    restore the upstream theme');
+    console.log('  --from     build a scheme from a Ghostty / MobaXterm palette file');
+    console.log('  --json     machine-readable output');
+    return;
+  }
+
+  const json = flags.includes('--json');
+
+  if (rest[0] === 'list' || (!rest.length && !flags.length)) {
+    const presets = themes.listPresets();
+    if (json) {
+      console.log(JSON.stringify(presets.map((n) => {
+        const p = themes.getPreset(n);
+        return { name: n, label: p?.label ?? n, flavour: p?.flavour ?? 'builtin' };
+      }), null, 2));
+      return;
+    }
+    head('Theme presets');
+    for (const n of presets) {
+      const p = themes.getPreset(n);
+      console.log(`  ${c.cyan}${n.padEnd(22)}${c.reset} ${c.gray}${p?.label ?? ''}${c.reset}`);
+    }
+    console.log('');
+    info(`apply one with: puku-powerpack theme <preset>`);
+    console.log('');
+    return;
+  }
+
+  // --reset: remove the override entirely, so the bundle's own default
+  // ("dark") takes over again.
+  if (flags.includes('--reset')) {
+    const file = globalConfigPath();
+    const config = readJson(file, {});
+    if (!config || typeof config !== 'object') {
+      die(`could not read ${file}`);
+    }
+    if (!('theme' in config)) {
+      ok('the theme is already the upstream default');
+      return;
+    }
+    const previous = config.theme;
+    delete config.theme;
+    backupFile(file);
+    writeJson(file, config);
+    ok(`theme reset (was ${previous})`);
+    return;
+  }
+
+  // --from <file>: parse a palette file and apply the resulting scheme.
+  const fromIdx = flags.indexOf('--from');
+  if (fromIdx >= 0) {
+    const file = rest[0];
+    if (!file) die('--from needs a palette file');
+    if (!exists(file)) die(`no such file: ${file}`);
+    const text = fs.readFileSync(file, 'utf8');
+    const palette = themes.parsePalette(text);
+    // `parsePalette` returns an EMPTY object (not null) when the file
+    // matched neither format — an empty `palette` is the signal.
+    if (!palette || !palette.palette || !Object.keys(palette.palette).length) {
+      bad(`could not parse a palette out of ${file}`);
+      die('expected a Ghostty config or a MobaXterm .ini');
+    }
+    const flavour = palette.name || 'custom';
+    applyThemeToConfig('pp-' + flavour);
+    ok(`palette read from ${file}`);
+    info(`flavour: ${flavour}`);
+    return;
+  }
+
+  const name = rest[0];
+  if (!name) {
+    console.log('usage: puku-powerpack theme <preset>');
+    return;
+  }
+  if (!themes.isPresetName(name)) {
+    bad(`unknown theme preset: ${name}`);
+    info(`available: ${themes.listPresets().join(', ')}`);
+    process.exit(1);
+  }
+  applyThemeToConfig(name);
+  ok(`theme set to ${name}`);
+  const p = themes.getPreset(name);
+  if (p?.label) info(p.label);
+}
+
+/**
+ * Write the theme into the bundle's global config.
+ *
+ * The write is atomic-ish: the previous file is backed up first, so a
+ * crash mid-write never leaves the user without a config.
+ */
+function applyThemeToConfig(name) {
+  const file = globalConfigPath();
+  const config = readJson(file, {});
+  if (!config || typeof config !== 'object') {
+    die(`could not read ${file}`);
+  }
+  if (exists(file)) backupFile(file);
+  config.theme = name;
+  writeJson(file, config);
+}
+
+/**
+ * `puku-powerpack model` — inspect the model tiers and profiles.
+ */
+async function cmdModel(args) {
+  const models = await import(pathToFileURL(path.join(REPO_ROOT, 'lib', 'models.mjs')).href);
+
+  const flags = args.filter((a) => a.startsWith('-'));
+  const rest = args.filter((a) => !a.startsWith('-'));
+  const json = flags.includes('--json');
+
+  const profilesFile = path.join(PUKU_HOME, 'model-profiles.json');
+  const userParsed = models.parseProfiles(
+    exists(profilesFile) ? fs.readFileSync(profilesFile, 'utf8') : ''
+  );
+  const localSettings = readJson(path.join(process.cwd(), '.puku-cli', 'settings.local.json'), null);
+  const ctx = models.resolveModelContext({
+    env: process.env,
+    userProfiles: userParsed.profiles,
+    settings: localSettings,
+  });
+
+  if (flags.includes('--help') || flags.includes('-h')) {
+    console.log('usage: puku-powerpack model [tiers|profiles|extras] [--json]');
+    console.log('');
+    console.log('  tiers      the guardrail tiers the powerpack adds');
+    console.log('  profiles   the per-task model profiles');
+    console.log('  extras     the models that are in the bundle but not in the public list');
+    return;
+  }
+
+  const view = rest[0] || 'summary';
+
+  if (view === 'tiers') {
+    if (json) {
+      console.log(JSON.stringify(ctx.tiers, null, 2));
+      return;
+    }
+    head('Guardrail tiers');
+    for (const t of ctx.tierNames) {
+      const list = ctx.tiers[t];
+      console.log(`  ${c.cyan}${t.padEnd(14)}${c.reset} ${c.gray}${list.length} model(s)${c.reset}`);
+      for (const m of list) console.log(`      ${m}`);
+    }
+    console.log('');
+    return;
+  }
+
+  if (view === 'profiles') {
+    if (json) {
+      console.log(JSON.stringify(ctx.profiles, null, 2));
+      return;
+    }
+    head('Model profiles');
+    for (const [name, p] of Object.entries(ctx.profiles)) {
+      console.log(`  ${c.cyan}${name.padEnd(10)}${c.reset} ${p.model}  ${c.gray}${p.tier ?? ''} · ${p.thinking ?? ''}${c.reset}`);
+      if (p.description) console.log(`      ${c.gray}${p.description}${c.reset}`);
+    }
+    console.log('');
+    if (userParsed.error) warn(`profiles file has problems: ${userParsed.error}`);
+    info(`your profiles: ${profilesFile}`);
+    console.log('');
+    return;
+  }
+
+  if (view === 'extras') {
+    if (json) {
+      console.log(JSON.stringify(ctx.extraModels, null, 2));
+      return;
+    }
+    head('Extra models');
+    for (const m of ctx.extraModels) {
+      console.log(`  ${c.cyan}${m.id.padEnd(30)}${c.reset} ${c.gray}${m.tier}${c.reset}`);
+      console.log(`      ${c.gray}${m.description}${c.reset}`);
+    }
+    console.log('');
+    return;
+  }
+
+  // Summary
+  head('Models');
+  kv('extension', ctx.enabled ? 'enabled' : 'disabled');
+  if (!ctx.enabled) {
+    info('turn it on with: PUKU_POWERPACK_MODELS=on  (or define a profile)');
+  }
+  kv('tiers', String(ctx.tierNames.length));
+  kv('extra models', String(ctx.extraModels.length));
+  kv('profiles', String(Object.keys(ctx.profiles).length));
+  if (ctx.override) {
+    kv('project override', `${ctx.override.model}${ctx.override.tier ? ` (${ctx.override.tier})` : ''}`);
+  }
+  console.log('');
+}
+
+
+/**
+ * Delegate to the `puku-secrets` CLI.
+ */
+function cmdSecrets(args) {
+  const runner = path.join(REPO_ROOT, 'bin', 'puku-secrets.mjs');
+  const res = spawnSync(process.execPath, [runner, ...args], { stdio: 'inherit' });
+  process.exit(res.status ?? 0);
+}
+
+/**
+ * Remove the hook paths from `settings.json`.
+ *
+ * The hooks directory is about to be deleted, so any `hooks` entry that
+ * points inside it would leave a dangling path and make puku-cli warn on
+ * every launch. The user's permission rules are untouched.
+ */
+function unhookSettings() {
+  const s = path.join(PUKU_HOME, 'settings.json');
+  if (!exists(s)) return;
+  let settings;
+  try {
+    settings = JSON.parse(fs.readFileSync(s, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    warn('settings.json is not valid JSON — left as-is');
+    return;
+  }
+  if (!settings || typeof settings !== 'object') return;
+
+  const hooks = settings.hooks;
+  if (!hooks || typeof hooks !== 'object') return;
+
+  const before = JSON.stringify(hooks);
+  const cleaned = {};
+  for (const [event, entries] of Object.entries(hooks)) {
+    if (!Array.isArray(entries)) {
+      cleaned[event] = entries;
+      continue;
+    }
+    const kept = entries.filter((e) => {
+      const p = typeof e === 'string' ? e : e && e.command ? e.command : '';
+      // Only drop entries that point INTO the powerpack's own hooks
+      // directory. A user's own hook elsewhere is left alone.
+      return !String(p).includes(path.join(PUKU_HOME, 'hooks'));
+    });
+    if (kept.length) cleaned[event] = kept;
+  }
+
+  if (JSON.stringify(cleaned) === before) return;
+
+  settings.hooks = cleaned;
+  backupFile(s);
+  fs.writeFileSync(s, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  ok('removed the powerpack hook entries from settings.json');
+}
+
 function cmdUninstall(args) {
   const flags = parseFlags(args);
   if (!flags.yes && !flags.force) {
     console.log('This will:');
     console.log('  - restore the original puku-cli bundle');
     console.log('  - remove installed hooks, skills, agents, keybindings from ' + PUKU_HOME);
+    console.log('  - remove the backups/, audit/ and powerpack/ directories');
+    console.log('  - remove the ~/bin command shims');
     console.log('  - leave settings.json permissions intact unless --purge is given');
     console.log('');
     const res = spawnSync(IS_WIN ? 'cmd' : 'sh', IS_WIN ? ['/c', 'echo Y | more'] : ['-c', 'echo Y'], { stdio: 'inherit' });
     if (res.status !== 0) die('aborted');
   }
 
+  // The bundle is restored through the patcher's VERIFIED restore path, so
+  // a truncated copy can never be left behind and the marker is only
+  // deleted once the pristine file is confirmed in place.
   const bundle = findBundle();
   if (bundle) {
-    const marker = readJson(markerPath(bundle));
-    if (marker?.pristineBackup && exists(marker.pristineBackup)) {
-      fs.copyFileSync(marker.pristineBackup, bundle);
-      ok('restored the pristine bundle');
-    } else {
-      warn('no pristine backup found — bundle left as-is');
-    }
+    const res = restoreBundle(bundle);
+    if (res?.ok) ok('restored the pristine bundle');
+    else warn(`bundle not restored: ${res?.error || 'unknown reason'}`);
+  } else {
+    warn('the puku-cli bundle was not found — nothing to restore');
   }
 
   for (const dir of ['hooks', 'skills', 'agents']) {
@@ -871,11 +1736,59 @@ function cmdUninstall(args) {
       ok(`removed ${dir}/`);
     }
   }
-  const kb = path.join(PUKU_HOME, 'keybindings.json');
-  if (exists(kb)) {
-    fs.rmSync(kb, { force: true });
-    ok('removed keybindings.json');
+
+  for (const file of ['keybindings.json', 'mouse.env']) {
+    const f = path.join(PUKU_HOME, file);
+    if (exists(f)) {
+      fs.rmSync(f, { force: true });
+      ok(`removed ${file}`);
+    }
   }
+
+  for (const dir of ['backups', 'audit', 'powerpack']) {
+    const d = path.join(PUKU_HOME, dir);
+    if (exists(d)) {
+      fs.rmSync(d, { recursive: true, force: true });
+      ok(`removed ${dir}/`);
+    }
+  }
+
+  // The command shims the installer wrote into ~/bin.
+  const shimDir = path.join(os.homedir(), 'bin');
+  const shimNames = ['puku-powerpack', 'puku-mode', 'puku-mouse', 'puku-hosts', 'puku-secrets'];
+  let removedShims = 0;
+  for (const name of shimNames) {
+    for (const suffix of ['', '.mjs', '.cmd']) {
+      const f = path.join(shimDir, name + suffix);
+      if (exists(f)) {
+        fs.rmSync(f, { force: true });
+        removedShims++;
+      }
+    }
+  }
+  if (removedShims) ok(`removed ${removedShims} command shim(s) from ${shimDir}`);
+
+  // The Windows launchers in the npm bin dir.
+  const npmDir = path.join(process.env.APPDATA || '', 'npm');
+  for (const name of ['puku-god.cmd', 'puku-godmode.cmd', 'puku-replay.cmd']) {
+    const f = path.join(npmDir, name);
+    if (exists(f)) {
+      fs.rmSync(f, { force: true });
+      ok(`removed ${name}`);
+    }
+  }
+
+  // Any leftover patch markers, so a later install starts clean.
+  if (bundle) {
+    const m = markerPath(bundle);
+    if (exists(m)) {
+      fs.rmSync(m, { force: true });
+      ok('removed the patch marker');
+    }
+  }
+
+  unhookSettings();
+
   if (flags.purge) {
     const s = path.join(PUKU_HOME, 'settings.json');
     if (exists(s)) {
@@ -898,9 +1811,18 @@ ${c.bold}Commands${c.reset}
   init              Install templates into ~/.puku-cli (idempotent, backs up)
   status            Show what is installed, patched, and enabled
   doctor            Diagnose the installation and report problems
+  features          Report the state of every powerpack feature
+  launchers         Report (or --install) the Windows launcher scripts
+  sandbox           Report (or --repair) the Windows sandbox + puku-win path
+  permissions       Explain the permission rules and how they are evaluated
   apply <pack>      Apply a permission pack (safe-default | autopilot | readonly)
   patch             Apply / check / restore the bundle patches
+  gc                Remove old pristine bundle backups
   fix-path          Add the directories puku-cli needs to your Windows PATH
+  hosts             Manage remote hosts (list | add | rm | exec | put | get | status)
+  secrets           Manage the secret store (list | set | get | delete | backend | migrate)
+  theme             Apply a theme preset (list | <preset> | --reset | --from <file>)
+  model             Inspect the model tiers, profiles and extra models
   list              List installed packs, skills, agents, hooks
   uninstall         Restore the bundle and remove installed files
   help              This message
@@ -913,8 +1835,30 @@ ${c.bold}Options${c.reset}
   --dry-run         patch: show what would change
   --json            patch: machine-readable output
   --bundle <path>   patch: explicit bundle path
+  --install         launchers: create the missing launcher scripts
+  --repair          sandbox: write the resolved puku-win path into settings.json
+  --verbose         permissions: list every allow / deny / ask rule
+  --reset           theme: restore the upstream theme
+  --from <file>     theme: build a scheme from a Ghostty / MobaXterm palette
   --purge           uninstall: also remove settings.json
   --yes             uninstall: skip the confirmation prompt
+
+${c.bold}In-session commands${c.reset}
+  /mode <mode>      Switch permission mode (also via /pp mode)
+  /pp doctor        In-session diagnostics
+  /pp godmode       Godmode availability + how to enable it
+  /pp sandbox       Sandbox state + the UAC-elevation fix
+  /pp dragdrop      Toggle drag-and-drop file support
+  /pp replay        Replay browser status
+  /pp hosts         List the configured remote hosts
+  /pp secrets       List the stored secret names
+  /pp theme         Apply a theme preset (or preview the palettes)
+  /pp model         Show the model tiers and profiles
+  /pp where         cwd, config dir, session and integration status
+  /pp tasks         Background tasks, todos and file tracking
+  /pp diff          Files edited in this session
+  /pp why           Why the current permission mode behaves as it does
+  /replay [filter]  Colourised, category-grouped history browser
 `);
 }
 
@@ -932,7 +1876,7 @@ function parseFlags(args) {
     const a = args[i];
     if (!a.startsWith('--')) continue;
     const key = a.slice(2);
-    if (['check', 'restore', 'dry-run', 'json', 'yes', 'force', 'purge'].includes(key)) flags[key] = true;
+    if (['check', 'restore', 'dry-run', 'json', 'yes', 'force', 'purge', 'install'].includes(key)) flags[key] = true;
     else if (key === 'only' || key === 'shell' || key === 'bundle') flags[key] = args[++i];
     else flags[key] = true;
   }
@@ -951,7 +1895,16 @@ const COMMANDS = {
   doctor: cmdDoctor,
   apply: cmdApply,
   patch: cmdPatch,
+  gc: cmdGc,
   'fix-path': cmdFixPath,
+  features: cmdFeatures,
+  launchers: cmdLaunchers,
+  sandbox: cmdSandbox,
+  permissions: cmdPermissions,
+  hosts: cmdHosts,
+  secrets: cmdSecrets,
+  theme: cmdTheme,
+  model: cmdModel,
   list: cmdList,
   uninstall: cmdUninstall,
   help: cmdHelp,

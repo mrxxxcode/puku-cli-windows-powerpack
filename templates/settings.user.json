@@ -58,7 +58,65 @@
 
     "$comment_modes": "Uncomment to hide the risky modes from the Shift+Tab cycle and the /mode command.",
     "disableBypassPermissionsMode": "disable",
-    "disableAutoMode": "disable"
+    "disableAutoMode": "disable",
+
+    "$comment_availability": [
+      "These two flags control whether the Shift+Tab ladder REACHES godmode and",
+      "autopilot at all. Upstream, `bypassPermissions` is only offered when the",
+      "CLI was launched with `--allow-god-mode`, and autopilot switches itself",
+      "off when the active model is not a `puku-` one — so the ladder silently",
+      "skipped both rungs.",
+      "",
+      "The powerpack's godmode-availability patch makes both reachable by",
+      "default. Set either to `false` (or `\"disable\"`) to opt back out — the",
+      "helpers then behave exactly like upstream.",
+      "",
+      "  godmodeAvailable   default: true   godmode reachable via Shift+Tab",
+      "  autopilotAvailable default: true   autopilot reachable via Shift+Tab"
+    ],
+    "godmodeAvailable": true,
+    "autopilotAvailable": true
+  },
+
+  "$comment_credentials": [
+    "Where puku-cli's secrets are stored on Windows.",
+    "",
+    "  windows-credential   the Windows Credential Manager (DPAPI-encrypted,",
+    "                       scoped to your Windows account)",
+    "  dpapi                a JSON file whose CONTENTS are encrypted with",
+    "                       ProtectedData (CurrentUser scope)",
+    "  plaintext            the upstream-compatible fallback (NOT encrypted)",
+    "",
+    "Switch with:  puku-secrets backend <name>"
+  ],
+  "credentials": {
+    "backend": "dpapi"
+  },
+
+  "$comment_sandbox": [
+    "The Windows sandbox is driven by `puku-win.exe`, which ships inside the",
+    "puku-cli npm package. The CLI does NOT fall back to that vendored copy on",
+    "its own - it reads the path from here and throws `puku_win_not_found` if",
+    "it is missing, which makes the /sandbox Dependencies panel show a red",
+    "'no puku-win path configured' line.",
+    "",
+    "The installer resolves the path dynamically (from the package's own",
+    "VENDORED_PUKU_WIN_EXE export) and writes it into",
+    "`sandbox.windows.srtWin.path`. You normally never edit this by hand.",
+    "",
+    "`enabled: false` is the safe default: the sandbox is a hardening layer,",
+    "not a requirement. Turning it on without installing the WFP filters from",
+    "an ELEVATED terminal makes every Bash call fail with",
+    "'Sandbox failed to initialize.'"
+  ],
+  "sandbox": {
+    "enabled": false,
+    "failIfUnavailable": false,
+    "windows": {
+      "srtWin": {
+        "path": ""
+      }
+    }
   },
 
   "$comment_shell": [

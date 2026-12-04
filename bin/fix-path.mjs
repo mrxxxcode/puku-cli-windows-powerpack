@@ -83,12 +83,49 @@ export function broadcastPathChange() {
 // ---------------------------------------------------------------------------
 
 /**
+ * The WINDOWS home directory.
+ *
+ * `os.homedir()` is NOT reliable here. Under WSL (or Git Bash with a
+ * POSIX-ish environment) it returns the LINUX home — `/home/user` — and
+ * `path.join(home, 'bin')` then produces `/home/user/bin`, a path that
+ * means nothing to the Windows shell. Writing that into the Windows
+ * registry PATH produces a silently broken PATH: the entry is present
+ * but unusable, and the user is left with "command not found" for
+ * puku-cli even though the fix "succeeded".
+ *
+ * So on Windows we resolve the home from Windows' own environment
+ * variables, and only fall back to `os.homedir()` if none of them are
+ * present.
+ */
+export function windowsHome() {
+  if (!IS_WIN) return os.homedir();
+
+  // USERPROFILE is the canonical one. HOMEDRIVE + HOMEPATH is the
+  // fallback for the (rare) case where USERPROFILE is unset.
+  const profile = process.env.USERPROFILE;
+  if (profile && path.isAbsolute(profile)) return path.normalize(profile);
+
+  const drive = process.env.HOMEDRIVE;
+  const homePath = process.env.HOMEPATH;
+  if (drive && homePath) return path.normalize(drive + homePath);
+
+  // Last resort. If os.homedir() still returns a POSIX path, it is
+  // useless on Windows — return '' so the caller can skip the entry
+  // rather than write a broken one.
+  const h = os.homedir();
+  if (path.isAbsolute(h) && !/^\/[a-z]/i.test(h.replace(/\\/g, '/'))) {
+    return path.normalize(h);
+  }
+  return '';
+}
+
+/**
  * The directories that must be on PATH for puku-cli and the powerpack to be
  * usable from a fresh shell.
  */
 export function requiredPaths() {
   const dirs = [];
-  const home = os.homedir();
+  const home = windowsHome();
 
   // Where npm puts global binaries. On Windows this is %APPDATA%\npm by
   // default; honour an explicit npm prefix if npm is installed.
@@ -96,15 +133,31 @@ export function requiredPaths() {
   if (npmPrefix) dirs.push(npmPrefix);
 
   // The powerpack's own shims.
-  dirs.push(path.join(home, 'bin'));
+  if (home) dirs.push(path.join(home, 'bin'));
 
   // Where puku-cli itself is installed (the npm package's bin dir).
-  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-  const npmDir = path.join(appData, 'npm');
-  if (!dirs.includes(npmDir)) dirs.push(npmDir);
+  const appData = process.env.APPDATA || (home ? path.join(home, 'AppData', 'Roaming') : '');
+  if (appData) {
+    const npmDir = path.join(appData, 'npm');
+    if (!dirs.includes(npmDir)) dirs.push(npmDir);
+  }
 
   // Dedupe, preserving order, and drop empties.
   return [...new Set(dirs.filter(Boolean))];
+}
+
+/**
+ * Is this path usable by the WINDOWS shell?
+ *
+ * A POSIX absolute path (`/home/user/bin`) is not: Windows will not
+ * resolve it, and it silently breaks the PATH it is added to.
+ */
+export function isWindowsUsablePath(p) {
+  if (!p) return false;
+  const s = String(p);
+  if (/^\/[a-z]/i.test(s)) return false; // /home/…, /mnt/c/…
+  if (s.startsWith('\\\\')) return true; // UNC
+  return /^[a-z]:[\\/]/i.test(s) || s.includes('\\');
 }
 
 /** Ask npm where it installs global binaries. Falls back to a guess. */
@@ -117,10 +170,16 @@ export function npmGlobalPrefix() {
     : spawnSync('npm', ['config', 'get', 'prefix'], { encoding: 'utf8' });
   if (res.status === 0) {
     const p = (res.stdout || '').trim();
-    if (p && p !== 'undefined' && p !== 'null') return p;
+    if (p && p !== 'undefined' && p !== 'null') {
+      // npm run under WSL can report the LINUX prefix. It is not usable
+      // from the Windows shell, so it is rejected here.
+      if (!IS_WIN || isWindowsUsablePath(p)) return p;
+    }
   }
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  return path.join(appData, 'npm');
+  const home = windowsHome();
+  const appData =
+    process.env.APPDATA || (home ? path.join(home, 'AppData', 'Roaming') : '');
+  return appData ? path.join(appData, 'npm') : '';
 }
 
 /** Normalise a path for comparison: lowercase, forward slashes, no trailing sep. */
@@ -171,6 +230,21 @@ export function fixPath(opts = {}) {
   }
 
   const analysis = analysePath();
+
+  // Never write a path the Windows shell cannot resolve. A POSIX path in
+  // the registry PATH is worse than a missing entry: it looks fixed but
+  // silently breaks every lookup that reaches it.
+  const unusable = analysis.missing.filter((d) => !isWindowsUsablePath(d));
+  if (unusable.length) {
+    return {
+      changed: false,
+      added: [],
+      dryRun: !!opts.dryRun,
+      error:
+        `refusing to write unusable Windows PATH entries: ${unusable.join(', ')}`,
+    };
+  }
+
   if (analysis.ok) {
     return { changed: false, added: [], dryRun: !!opts.dryRun };
   }
