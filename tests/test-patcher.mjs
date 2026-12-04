@@ -22,6 +22,50 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const patcher = await import(pathToFileURL(path.join(REPO_ROOT, 'patch', 'patcher.mjs')).href);
 const PATCHES_DIR = path.join(REPO_ROOT, 'patch', 'patches');
 
+// The sandbox-dependencies patch publishes its exact anchor bytes. The
+// synthetic bundle below embeds them, so the fixture cannot drift out of
+// sync with the patch (a hand-written copy breaks the moment upstream
+// minification changes, and the failure looks like "the patch is broken").
+const SANDBOX_DEPS_ANCHOR = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '70-sandbox-deps.mjs')).href)
+).default.anchor;
+
+// The godmode-availability patch publishes its exact anchor bytes too. It
+// has TWO anchors, and both must be present in the synthetic bundle for
+// the patch to apply — otherwise it is skipped and the "every patch
+// applies" guarantee silently weakens.
+const GODMODE_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '80-godmode-availability.mjs')).href)
+).default;
+const GODMODE_BYPASS_ANCHOR = GODMODE_PATCH.anchor;
+const GODMODE_AUTO_ANCHOR = GODMODE_PATCH.anchors[1];
+
+// The windows-sandbox patch publishes its sub-patch anchors. It has ELEVEN of
+// them and every one must be present, because a missing one throws
+// AnchorError and the whole patch is skipped.
+const WINDOWS_SANDBOX_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '75-windows-sandbox.mjs')).href)
+).default;
+const WINDOWS_SANDBOX_ANCHORS = WINDOWS_SANDBOX_PATCH.subPatches.map((sp) => sp.anchor);
+
+// The clipboard patch publishes its two anchors.
+const CLIPBOARD_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '90-clipboard-rightclick.mjs')).href)
+).default;
+const CLIPBOARD_ANCHORS = [CLIPBOARD_PATCH.anchor, CLIPBOARD_PATCH.anchors[1]];
+
+// The theme-presets patch publishes its three anchors.
+const THEME_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '95-theme-presets.mjs')).href)
+).default;
+const THEME_ANCHORS = THEME_PATCH.anchors;
+
+// The model-profiles patch publishes its five anchors.
+const MODEL_PATCH = (
+  await import(pathToFileURL(path.join(PATCHES_DIR, '96-model-profiles.mjs')).href)
+).default;
+const MODEL_ANCHORS = MODEL_PATCH.anchors;
+
 let passed = 0;
 let failed = 0;
 const failures = [];
@@ -91,12 +135,16 @@ function syntheticBundle() {
     'var I=(e,t)=>e;',
     'var an=e=>e;',
     'var pad0=0;',
+    // The permission-mode cycle function — anchor for the godmode-cycle patch.
+    'function dJ(e,t){switch(e.mode){case"default":if(process.env.USER_TYPE==="ant"){if(e.isBypassPermissionsModeAvailable)return"bypassPermissions";if(Ann(e))return"auto";return"default"}return"acceptEdits";case"acceptEdits":return"plan";case"plan":if(e.isBypassPermissionsModeAvailable)return"bypassPermissions";if(Ann(e))return"auto";return"default";case"bypassPermissions":if(Ann(e))return"auto";return"default";case"dontAsk":return"default";default:return"default"}}',
     ';var Hu=I(()=>{',
     '  var JCa=1;var wS=I(()=>{ return 1; });',
     '  function on(e,t){return t}',
     '  function eP(){return on("puku_keybinding_customization_release",!1)}',
     '  var xZt=an(()=>[vXr,U2o,JLo,',
     '  ]);',
+    // The paste handler — anchor for the drag-drop patch.
+    '  function EH(ft){Hs.current=!1;let gn=Uu(ft).replace(/\\r/g,`\n`).replaceAll("\\t","    ");if(d.length===0){let Mi=b0(gn);if(Mi!=="prompt")f(Mi),gn=VP(gn)}let br=_Ae(gn),js=Math.min(AB-10,2);if(gn.length>WYe||br>js){let Mi=Mo.current++,tA={id:Mi,type:"text",content:gn};R((Tp)=>({...Tp,[Mi]:tA})),fT(Znt(Mi,br))}else fT(gn)}',
     '  function Zc(e){',
     '    var t=e, n=e.terminalFocus;',
     '    var f=e.inputState;',
@@ -107,6 +155,120 @@ function syntheticBundle() {
     '  }',
     '  return { Zc: Zc, wS: wS, eP: eP, xZt: xZt };',
     '});',
+    // The bypass-availability computation and the auto-mode gate — the
+    // two anchors for the godmode-availability patch. Both are single,
+    // uniquely-anchored expressions in the real bundle.
+    'function build(r,o,d,m){',
+    '  let f=' + GODMODE_BYPASS_ANCHOR + ';',
+    '  return f',
+    '}',
+    'function ox(){',
+    '  if(qqt())return!1;',
+    '  ' + GODMODE_AUTO_ANCHOR,
+    '  return!0',
+    '}',
+    // The Windows branch of the sandbox dependency check — anchor for the
+    // sandbox-dependencies patch.
+    //
+    // The anchor is a bare `else if` block, so it has to sit inside an
+    // `if` to be valid JavaScript on its own.
+    'function sgr(e){let t=[],n=[];let r=e.platform;',
+    'if(r==="linux"){return{done:{errors:t,warnings:n}}}',
+    SANDBOX_DEPS_ANCHOR,
+    'return{done:{errors:t,warnings:n}}}',
+    '',
+    // ── The clipboard patch ───────────────────────────────────────────────
+    //
+    // Two anchors: the composer key handler and the mouse handler's
+    // right-button discard.
+    //
+    // The composer anchor `co((ft,gn)=>{...` is NOT a statement — it is an
+    // ARGUMENT in a comma-separated call, so the fixture has to close the
+    // arrow function AND the call: `})`.
+    //
+    // The mouse anchor's replacement contains a `return`, so it needs its
+    // own function scope.
+    'function pukuPpComposer(){',
+    '  co((ft,gn)=>{if(Ea||yu||pa||rd)return;',
+    '  })',
+    '}',
+    'function pukuPpMouse(e,t){',
+    '  var s=t.button&3;',
+    CLIPBOARD_ANCHORS[1],
+    '}',
+    '',
+    // ── The theme-presets patch ──────────────────────────────────────────
+    //
+    // Three anchors: the theme name list, the scheme lookup and the
+    // theme picker's hard-coded option list.
+    //
+    // The scheme lookup is a `function Np(e){switch(e){...}` — the fixture
+    // supplies the remaining cases and the closing brace.
+    //
+    // The picker anchor ALREADY ends with an object literal
+    // (`{label:"Dark mode",value:"dark"}`), so the fixture continues with
+    // a comma rather than opening a second object.
+    'var wbt,eRs,oRs;',
+    'oRs={background:"rgb(0,0,0)",text:"rgb(255,255,255)"};',
+    'eRs={background:"rgb(255,255,255)",text:"rgb(0,0,0)"};',
+    THEME_ANCHORS[1] + 'case"dark":return oRs;default:return oRs}}',
+    THEME_ANCHORS[0] + ';',
+    'var N=' + THEME_ANCHORS[2] + ',{label:"Light mode",value:"light"}];',
+    '',
+    // ── The windows-sandbox patch ────────────────────────────────────────
+    //
+    // ELEVEN sub-patch anchors, each needing its own minimal context so
+    // the patched source stays valid JavaScript.
+    //
+    // The fixture's parameter names deliberately avoid the identifiers the
+    // ANCHORS themselves declare (`y`, `B`, `p`, `A`, `d`, `w`), because a
+    // `let y=…` inside the anchor collides with a `y` parameter and the
+    // whole bundle stops parsing.
+    'function pukuPpRuntimeConfig(e){return{ripgrep:m}}',
+    'async function pukuPpBash(cfg,useSandbox,shellKind,cmd,timeout,facade,runtime,isWindows,cwd,extraEnv){',
+    '  ' + WINDOWS_SANDBOX_ANCHORS[1],
+    '  }',
+    '  let B=bra(b,x,{env:{...yN(),SHELL:n==="bash"?y:void 0,GIT_EDITOR:"true",PUKU_CLI:"1",...R,...process.env.USER_TYPE==="ant"?{PUKU_CLI_SESSION_ID:Et()}:{}},cwd:_,stdio:P?["pipe","pipe","pipe"]:["pipe",O?.fd,O?.fd],detached:A.detached,windowsHide:!0})',
+    '  return B',
+    '}',
+    'function pukuPpTmp(){',
+    '  ' + WINDOWS_SANDBOX_ANCHORS[3],
+    '  return p',
+    '}',
+    'function pukuPpCwd(i,u,l){',
+    '  ' + WINDOWS_SANDBOX_ANCHORS[4],
+    '  return [A,d]',
+    '}',
+    'function pukuPpAcl(e,t,n){',
+    '  let x=[' + WINDOWS_SANDBOX_ANCHORS[5] + '];',
+    '  let y=[' + WINDOWS_SANDBOX_ANCHORS[6] + '];',
+    '  let z=[' + WINDOWS_SANDBOX_ANCHORS[7] + '];',
+    '  let w=[' + WINDOWS_SANDBOX_ANCHORS[8] + '];',
+    '  return [x,y,z,w]',
+    '}',
+    'function pukuPpGrant(Zf,l,i){',
+    '  ' + WINDOWS_SANDBOX_ANCHORS[9],
+    '  return l',
+    '}',
+    '',
+    // ── The model-profiles patch ──────────────────────────────────────────
+    //
+    // Five anchors: the model validator, the picker filter, the static
+    // option list, the tier map and the secondary picker.
+    //
+    // The tier map is an object literal, so the fixture appends the
+    // upstream `wsn` assignment to terminate the statement.
+    'var Fa,pdt,T6r,a6,wsn;',
+    'Fa=["puku-ai-2.7","puku-ai-2.8","claude-opus-4-8"];',
+    'pdt=Fa;',
+    MODEL_ANCHORS[0],
+    'var nke=I(()=>{',
+    '  ' + MODEL_ANCHORS[1] + ';',
+    '  return T6r',
+    '});',
+    MODEL_ANCHORS[2],
+    MODEL_ANCHORS[4],
+    MODEL_ANCHORS[3] + ',wsn=[];',
     '',
   ].join('\n');
 }
@@ -120,6 +282,88 @@ function makeCopy(source) {
     fs.copyFileSync(source, dest);
   }
   return dest;
+}
+
+/**
+ * Extract a `(function () { ... })()`-style IIFE expression starting at
+ * `fromIndex`.
+ *
+ * Brace matching, not a search for a literal "})();". Any nested
+ * immediately-invoked function inside the injected code contains that same
+ * sequence, so a plain text search stops at the wrong place and hands back an
+ * expression that does not parse.
+ *
+ * String literals, template literals and comments are skipped so that braces
+ * inside them do not throw the counter off.
+ *
+ * @param {string} src       the source to scan
+ * @param {number} fromIndex index of the first character of the expression
+ * @returns {string|null}    the expression text, or null if it never closes
+ */
+function extractIife(src, fromIndex) {
+  let i = fromIndex;
+  while (i < src.length && src[i] !== '(') i++;
+  if (i >= src.length) return null;
+
+  let depth = 0;
+  let quote = null;      // ' " ` — active string delimiter
+  let inLine = false;    // inside a // comment
+  let inBlock = false;   // inside a /* */ comment
+  let escaped = false;
+
+  for (; i < src.length; i++) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    if (inLine) {
+      if (ch === '\n') inLine = false;
+      continue;
+    }
+    if (inBlock) {
+      if (ch === '*' && next === '/') { inBlock = false; i++; }
+      continue;
+    }
+    if (quote) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') { inLine = true; i++; continue; }
+    if (ch === '/' && next === '*') { inBlock = true; i++; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+
+    if (ch === '(') { depth++; continue; }
+    if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        // The grouping paren around the function expression has closed. An
+        // IIFE is invoked immediately, so the expression continues with "()"
+        // (and possibly arguments). Consume that invocation too, otherwise
+        // the extracted text is a function *reference*, not a call, and
+        // evaluating it yields a function rather than the command object.
+        let end = i + 1;
+        let j = end;
+        while (j < src.length && /\s/.test(src[j])) j++;
+        if (src[j] === '(') {
+          let callDepth = 0;
+          for (; j < src.length; j++) {
+            if (src[j] === '(') callDepth++;
+            else if (src[j] === ')') {
+              callDepth--;
+              if (callDepth === 0) { end = j + 1; break; }
+            }
+          }
+        }
+        // Consume the trailing ";" if present.
+        if (src[end] === ';') end++;
+        return src.slice(fromIndex, end);
+      }
+    }
+  }
+
+  return null;
 }
 
 console.log('\n\x1b[1mpatcher tests\x1b[0m');
@@ -270,7 +514,16 @@ await t('readMarker returns null before patching and metadata after', () => {
   patcher.applyPatches(copy, { backup: true });
   const marker = patcher.readMarker(copy);
   assert(marker && typeof marker === 'object', 'expected a marker object after patching');
-  assert(Array.isArray(marker.applied) && marker.applied.length === 3, 'expected 3 applied patches');
+  // Count the patch modules on disk rather than hardcoding a number -- a
+  // hardcoded count breaks every time a patch is added.
+  const patchCount = fs
+    .readdirSync(PATCHES_DIR)
+    .filter((f) => f.endsWith('.mjs'))
+    .length;
+  assert(
+    Array.isArray(marker.applied) && marker.applied.length === patchCount,
+    `expected ${patchCount} applied patches, got ${marker.applied && marker.applied.length}`,
+  );
   assert(typeof marker.pristineMd5 === 'string', 'expected a pristineMd5');
   assert(fs.existsSync(marker.pristineBackup), 'expected the pristine backup to exist');
 });
@@ -331,7 +584,8 @@ await t('the legacy puku_mode_command_v1 block is fully removed', () => {
   patcher.applyPatches(copy, { backup: true });
   const src = fs.readFileSync(copy, 'utf8');
   assert(!src.includes('puku_mode_command_v1'), 'the legacy implementation block is still present');
-  assert(src.includes('xZt=an(()=>[vXr,puku_powerpack_cmd_v1,U2o,JLo,'), 'the registry was not rewritten');
+  assert(src.includes('xZt=an(()=>[vXr,puku_powerpack_cmd_v1,'), 'the registry was not rewritten');
+  assert(src.includes('puku_powerpack_replay_v1'), 'the replay command was not registered');
 });
 
 await t('patching an already-legacy-patched bundle succeeds', () => {
@@ -469,10 +723,16 @@ await t('the injected command runs and reports the keybinding flag as enabled', 
   const start = src.indexOf(PREFIX);
   assert(start !== -1, 'the powerpack command was not injected');
 
-  const iifeEnd = src.indexOf('})();', start);
-  assert(iifeEnd !== -1, 'could not find the end of the injected IIFE');
-
-  const expr = src.slice(start + PREFIX.length, iifeEnd + '})()'.length);
+  // Find the end of the injected IIFE by BRACE MATCHING, not by searching
+  // for the first "})();".
+  //
+  // Searching for "})();" is fragile: any nested immediately-invoked
+  // function inside the injected code contains that same sequence, so the
+  // search stops early and the extracted expression does not parse. Brace
+  // matching follows the actual structure and keeps working when the
+  // implementation grows a helper.
+  const expr = extractIife(src, start + PREFIX.length);
+  assert(expr, 'could not find the end of the injected IIFE');
 
   const scope = [
     'function on(e, t) { return t; }',
