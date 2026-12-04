@@ -25,14 +25,26 @@
  *
  * WHAT THIS PATCH DOES
  * --------------------
- * Flips that one flag to `true`, which turns on:
+ * Flips that flag to `true`, which turns on:
  *   - `~/.puku-cli/keybindings.json` support (user level)
  *   - the `/keybindings` UI, if the CLI exposes one behind the same flag
  *
- * Only the default value of the flag call changes — the resolver `on()` is
- * left alone so that if the vendor later wires up real remote flag delivery
- * (rather than the stub), the patch still works as an override for the
- * shipped default.
+ * The flag is FORCED, not merely defaulted.
+ *
+ * The first version of this patch changed the flag's *default* argument
+ * (`on("…", !1)` → `on("…", !0)`) and left the resolver `on()` alone. That
+ * is correct only for as long as `on()` stays the stub that returns its
+ * second argument. The moment the vendor wires up real remote flag
+ * delivery — which is the obvious intent of a function named `on` that
+ * takes a flag name and a default — the resolver starts consulting a
+ * server, the server says "false", and the keybindings silently stop
+ * working again. The user gets no error: the file is still parsed, still
+ * hot-reloaded, and just never applied.
+ *
+ * So the patch returns `true` unconditionally. The flag call itself is
+ * preserved in the source (so the flag name remains greppable, and so a
+ * future upstream change is visible in a diff) but its result is no longer
+ * consulted.
  *
  * SAFETY
  * ------
@@ -59,8 +71,12 @@ const ANCHOR =
 // release — relying on it would make the report silently say "disabled"
 // even though the feature is on. `puku_powerpack_keybinding_enabled` is a
 // name this toolkit owns, so it stays valid for as long as the marker does.
+//
+// The flag call is kept but its result is DISCARDED. The resolver `on()`
+// may one day consult a server; the user asked for keybindings to work, so
+// they work.
 const REPLACEMENT =
-  'function eP(){return on("puku_keybinding_customization_release",!0)}/*' +
+  'function eP(){on("puku_keybinding_customization_release",!0);return!0}/*' +
   MARKER +
   '*/;var puku_powerpack_keybinding_enabled=!0;';
 
@@ -69,6 +85,11 @@ export default {
   description: 'Enable ~/.puku-cli/keybindings.json customization (feature-flagged off upstream)',
   marker: MARKER,
   required: false,
+
+  // Published so the patcher can detect that two patches are competing for
+  // the same region of the bundle.
+  anchor: ANCHOR,
+  anchors: [ANCHOR],
 
   apply(src) {
     if (src.includes(MARKER)) return null;

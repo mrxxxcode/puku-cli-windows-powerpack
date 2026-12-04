@@ -95,6 +95,15 @@ const BOX_REPLACEMENT =
   'return g(D,{ref:A,tabIndex:0,' +
   'onClick:function(){puku_powerpack_click_to_focus_v1.clicked=!0},' +
   'onFocus:function(){puku_powerpack_click_to_focus_v1.clicked=!0},' +
+  // The flag must be CLEARED when the input loses focus.
+  //
+  // Without this, `clicked` latches true forever after the first click,
+  // and the composer then claims focus permanently: clicking away to
+  // scroll the transcript, open a picker or run a slash command does not
+  // hand the terminal back, so every keystroke still lands in the prompt.
+  // That is exactly the "click outside → focus not stolen" guarantee this
+  // patch exists to provide, so the reset is not optional.
+  'onBlur:function(){puku_powerpack_click_to_focus_v1.clicked=!1},' +
   'children:g(Art,{inputState:f,terminalFocus:n,highlights:e.highlights,invert:m,hidePlaceholderText:!1,...e})})';
 
 // ---------------------------------------------------------------------------
@@ -107,6 +116,16 @@ export default {
   description: 'Click the chat composer to focus the input (click-to-position already works upstream)',
   marker: MARKER,
   required: false,
+
+  // The anchors this patch claims, published so the patcher can detect
+  // that two patches are competing for the same region of the bundle.
+  //
+  // The primary anchor is the one the patch is really keyed on. For this
+  // patch the JSX render is the most distinctive — the input-state anchor
+  // is a short, generic-looking fragment that could plausibly appear in a
+  // second place after a bundle upgrade.
+  anchor: BOX_ANCHOR,
+  anchors: [BOX_ANCHOR, FOCUS_ANCHOR, FLAG_ANCHOR],
 
   apply(src) {
     if (src.includes(MARKER)) return null;
